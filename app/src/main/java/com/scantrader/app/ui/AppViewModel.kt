@@ -658,7 +658,7 @@ class SettingsViewModel(private val app: ScanTraderApp) : ViewModel() {
                 }
             } catch (t: Throwable) {
                 pendingBackup.value = null
-                backupMessage.value = t.message ?: "Importazione non riuscita."
+                backupMessage.value = com.scantrader.app.data.export.CollectionBackup.importUserMessage(t)
             } finally {
                 backupBusy.value = false
             }
@@ -680,7 +680,7 @@ class SettingsViewModel(private val app: ScanTraderApp) : ViewModel() {
                 backupMessage.value =
                     "Importate ${result.collections} collezioni · ${result.cards} carte"
             } catch (t: Throwable) {
-                backupMessage.value = t.message ?: "Importazione non riuscita."
+                backupMessage.value = com.scantrader.app.data.export.CollectionBackup.importUserMessage(t)
             } finally {
                 backupBusy.value = false
             }

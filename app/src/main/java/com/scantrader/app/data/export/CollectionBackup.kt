@@ -2,7 +2,10 @@ package com.scantrader.app.data.export
 
 import com.google.gson.Gson
 import com.google.gson.GsonBuilder
+import com.google.gson.JsonElement
+import com.google.gson.JsonParser
 import com.google.gson.JsonSyntaxException
+import com.google.gson.reflect.TypeToken
 import com.scantrader.app.data.db.CardEntryEntity
 import com.scantrader.app.data.db.CollectionEntity
 import com.scantrader.app.data.db.stamped
@@ -18,21 +21,113 @@ data class CollectionBackup(
     companion object {
         const val VERSION = 1
         const val FILE_NAME = "scantrader-backup-v1.json"
+        const val INVALID_JSON = "Backup JSON non valido."
+        const val EMPTY_JSON = "Backup JSON vuoto."
+        const val MISSING_VERSION = "Versione backup mancante o non valida."
+        const val MISSING_COLLECTIONS = "Il backup non contiene una lista di collezioni."
+        const val INVALID_COLLECTION = "Una collezione del backup non è valida."
+        const val INVALID_CARD = "Una carta del backup non è valida."
+        const val IMPORT_FAILED = "Importazione non riuscita."
 
         private val gson: Gson = GsonBuilder().serializeNulls().create()
+        private val backupType: java.lang.reflect.Type =
+            object : TypeToken<CollectionBackup>() {}.type
 
         fun toJson(backup: CollectionBackup): String = gson.toJson(backup)
 
         fun parse(json: String): CollectionBackup {
-            val backup = try {
-                gson.fromJson(json, CollectionBackup::class.java)
+            val trimmed = json.trim()
+            if (trimmed.isEmpty()) throw IllegalArgumentException(EMPTY_JSON)
+            val element = try {
+                JsonParser.parseString(trimmed)
             } catch (e: JsonSyntaxException) {
-                throw IllegalArgumentException("Backup JSON non valido.", e)
-            } ?: throw IllegalArgumentException("Backup JSON vuoto.")
-            if (backup.version != VERSION) {
-                throw IllegalArgumentException("Versione backup non supportata (${backup.version}).")
+                throw IllegalArgumentException(INVALID_JSON, e)
+            } catch (e: RuntimeException) {
+                throw IllegalArgumentException(INVALID_JSON, e)
+            }
+            if (element == null || element.isJsonNull) throw IllegalArgumentException(EMPTY_JSON)
+            validateElement(element)
+            val backup = try {
+                gson.fromJson<CollectionBackup>(element, backupType)
+            } catch (e: JsonSyntaxException) {
+                throw IllegalArgumentException(INVALID_JSON, e)
+            } catch (e: ClassCastException) {
+                throw IllegalArgumentException(INVALID_JSON, e)
+            } catch (e: IllegalStateException) {
+                throw IllegalArgumentException(INVALID_JSON, e)
+            } ?: throw IllegalArgumentException(EMPTY_JSON)
+            try {
+                validateBackup(backup)
+            } catch (e: ClassCastException) {
+                throw IllegalArgumentException(INVALID_JSON, e)
             }
             return backup
+        }
+
+        /** Human-facing import error: never show a raw SQLite message. */
+        fun importUserMessage(error: Throwable): String {
+            val chain = generateSequence(error) { it.cause }.toList()
+            if (chain.any { it.javaClass.simpleName.contains("SQLite", ignoreCase = true) }) {
+                return IMPORT_FAILED
+            }
+            val message = error.message?.trim().orEmpty()
+            if (message.isEmpty()) return IMPORT_FAILED
+            val lower = message.lowercase()
+            if ("constraint" in lower || "sqlite" in lower) return IMPORT_FAILED
+            return message
+        }
+
+        fun unsupportedVersionMessage(version: Int): String =
+            "Versione backup non supportata ($version)."
+
+        private fun validateElement(element: JsonElement) {
+            if (!element.isJsonObject) throw IllegalArgumentException(INVALID_JSON)
+            val obj = element.asJsonObject
+            val versionEl = obj.get("version") ?: throw IllegalArgumentException(MISSING_VERSION)
+            val version = try {
+                if (!versionEl.isJsonPrimitive || !versionEl.asJsonPrimitive.isNumber) {
+                    throw IllegalArgumentException(MISSING_VERSION)
+                }
+                versionEl.asInt
+            } catch (e: IllegalArgumentException) {
+                throw e
+            } catch (e: RuntimeException) {
+                throw IllegalArgumentException(MISSING_VERSION, e)
+            }
+            if (version != VERSION) throw IllegalArgumentException(unsupportedVersionMessage(version))
+            val collectionsEl = obj.get("collections") ?: throw IllegalArgumentException(MISSING_COLLECTIONS)
+            if (!collectionsEl.isJsonArray) throw IllegalArgumentException(MISSING_COLLECTIONS)
+            for (item in collectionsEl.asJsonArray) {
+                if (item == null || !item.isJsonObject) throw IllegalArgumentException(INVALID_COLLECTION)
+                val cardsEl = item.asJsonObject.get("cards")
+                if (cardsEl == null || cardsEl.isJsonNull) continue
+                if (!cardsEl.isJsonArray) throw IllegalArgumentException(INVALID_COLLECTION)
+                for (card in cardsEl.asJsonArray) {
+                    if (card == null || !card.isJsonObject) throw IllegalArgumentException(INVALID_CARD)
+                }
+            }
+        }
+
+        private fun validateBackup(backup: CollectionBackup) {
+            if (backup.version != VERSION) {
+                throw IllegalArgumentException(unsupportedVersionMessage(backup.version))
+            }
+            // Touch every typed element so a leftover LinkedTreeMap fails here,
+            // with an Italian message, not later in the Settings dialog.
+            for (collection in backup.collections) {
+                requireBackupCollection(collection)
+                for (card in collection.cards) {
+                    requireBackupCard(card)
+                }
+            }
+        }
+
+        private fun requireBackupCollection(value: Any?) {
+            if (value !is BackupCollection) throw IllegalArgumentException(INVALID_COLLECTION)
+        }
+
+        private fun requireBackupCard(value: Any?) {
+            if (value !is BackupCard) throw IllegalArgumentException(INVALID_CARD)
         }
 
         fun fromEntities(

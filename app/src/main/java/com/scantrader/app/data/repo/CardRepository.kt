@@ -391,43 +391,68 @@ class CardRepository(private val db: AppDatabase) {
     /**
      * Restores a backup. [Add] creates new collections beside the current ones.
      * [Replace] deletes every collection except [excludeFromReplaceIds], then inserts.
+     * Cards that share a stock key are merged (quantities summed) before insert,
+     * including a row already present in the target collection.
      */
     suspend fun importBackup(
         backup: CollectionBackup,
         mode: CollectionImportMode,
         excludeFromReplaceIds: Set<Long> = emptySet(),
-    ): CollectionImportResult = db.withTransaction {
-        if (mode == CollectionImportMode.Replace) {
-            for (collection in db.collections().getAll()) {
-                if (collection.id !in excludeFromReplaceIds) {
-                    db.collections().deleteById(collection.id)
+    ): CollectionImportResult = try {
+        db.withTransaction {
+            if (mode == CollectionImportMode.Replace) {
+                for (collection in db.collections().getAll()) {
+                    if (collection.id !in excludeFromReplaceIds) {
+                        db.collections().deleteById(collection.id)
+                    }
                 }
             }
-        }
-        var collectionCount = 0
-        var cardCount = 0
-        val taken = db.collections().getAll().map { it.name }.toMutableSet()
-        for (item in backup.collections) {
-            // Always uniquify against leftovers (e.g. Cardtrader mirror after Replace).
-            val name = CollectionBackup.uniqueImportName(
-                item.name.trim().ifBlank { "Collezione" },
-                taken,
-            )
-            taken += name
-            val collectionId = db.collections().insert(
-                CollectionEntity(
-                    name = name,
-                    createdAt = item.createdAt.takeIf { it > 0L } ?: System.currentTimeMillis(),
-                ),
-            )
-            collectionCount++
-            for (card in item.cards) {
-                db.cards().insert(card.toEntity(collectionId))
-                cardCount++
+            var collectionCount = 0
+            var cardCount = 0
+            val taken = db.collections().getAll().map { it.name }.toMutableSet()
+            for (item in backup.collections) {
+                // Always uniquify against leftovers (e.g. Cardtrader mirror after Replace).
+                val name = CollectionBackup.uniqueImportName(
+                    item.name.trim().ifBlank { "Collezione" },
+                    taken,
+                )
+                taken += name
+                val collectionId = db.collections().insert(
+                    CollectionEntity(
+                        name = name,
+                        createdAt = item.createdAt.takeIf { it > 0L } ?: System.currentTimeMillis(),
+                    ),
+                )
+                collectionCount++
+                val collapsed = StockMerge.collapse(item.cards.map { it.toEntity(collectionId) })
+                for (card in collapsed) {
+                    insertImportedCard(card)
+                }
+                cardCount += item.cards.size
             }
+            ensureDefaultCollection()
+            CollectionImportResult(collections = collectionCount, cards = cardCount)
         }
-        ensureDefaultCollection()
-        CollectionImportResult(collections = collectionCount, cards = cardCount)
+    } catch (e: SQLiteConstraintException) {
+        throw IllegalStateException(CollectionBackup.IMPORT_FAILED, e)
+    }
+
+    /**
+     * Inserts a collapsed backup row. If that stock key is already in the
+     * collection (Add onto leftover rows, or a race), the existing row absorbs it.
+     */
+    private suspend fun insertImportedCard(card: CardEntryEntity) {
+        val existing = db.cards().findByCopyKey(card.collectionId, card.copyKey)
+        if (existing != null) {
+            db.cards().update(StockMerge.merge(listOf(existing, card)))
+            return
+        }
+        try {
+            db.cards().insert(card)
+        } catch (e: SQLiteConstraintException) {
+            val raced = db.cards().findByCopyKey(card.collectionId, card.copyKey) ?: throw e
+            db.cards().update(StockMerge.merge(listOf(raced, card)))
+        }
     }
 
     /**

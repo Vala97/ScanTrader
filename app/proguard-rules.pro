@@ -6,6 +6,13 @@
 # Gson models (Scryfall, TCGdex, CardTrader, local set cache).
 -keep class com.scantrader.app.network.** { *; }
 -keep class com.scantrader.app.data.catalog.** { *; }
+# Collection JSON backup. Without this, R8 drops List<BackupCollection>
+# generics and import crashes (LinkedTreeMap cannot be cast to BackupCollection).
+-keep class com.scantrader.app.data.export.CollectionBackup { *; }
+-keep class com.scantrader.app.data.export.BackupCollection { *; }
+-keep class com.scantrader.app.data.export.BackupCard { *; }
+-keep class com.scantrader.app.data.export.CollectionImportMode { *; }
+-keep class com.scantrader.app.data.model.Game { *; }
 -keepclassmembers class * {
     @com.google.gson.annotations.SerializedName <fields>;
 }
