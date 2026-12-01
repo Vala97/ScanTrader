@@ -403,7 +403,7 @@ fun ConfirmScreen(
                 colors = scanTraderAppBarColors(),
                 title = {
                     Column {
-                        Text(selected?.name ?: "Conferma carta")
+                        Text(selected?.name ?: "Cerca carta")
                         selected?.let { card ->
                             Text(
                                 "${card.setCode.uppercase()} · ${card.collectorNumber}",
