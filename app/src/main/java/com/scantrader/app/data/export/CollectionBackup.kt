@@ -2,7 +2,11 @@ package com.scantrader.app.data.export
 
 import com.google.gson.Gson
 import com.google.gson.GsonBuilder
+import com.google.gson.JsonElement
+import com.google.gson.JsonParser
 import com.google.gson.JsonSyntaxException
+import com.google.gson.annotations.SerializedName
+import com.google.gson.reflect.TypeToken
 import com.scantrader.app.data.db.CardEntryEntity
 import com.scantrader.app.data.db.CollectionEntity
 import com.scantrader.app.data.db.stamped
@@ -11,28 +15,126 @@ import com.scantrader.app.data.model.Game
 enum class CollectionImportMode { Add, Replace }
 
 data class CollectionBackup(
-    val version: Int = VERSION,
-    val exportedAt: Long = System.currentTimeMillis(),
-    val collections: List<BackupCollection> = emptyList(),
+    @field:SerializedName("version") val version: Int = VERSION,
+    @field:SerializedName("exportedAt") val exportedAt: Long = System.currentTimeMillis(),
+    @field:SerializedName("collections") val collections: List<BackupCollection> = emptyList(),
 ) {
     companion object {
         const val VERSION = 1
         const val FILE_NAME = "scantrader-backup-v1.json"
+        const val INVALID_JSON = "Backup JSON non valido."
+        const val EMPTY_JSON = "Backup JSON vuoto."
+        const val MISSING_VERSION = "Versione backup mancante o non valida."
+        const val MISSING_COLLECTIONS = "Il backup non contiene una lista di collezioni."
+        const val INVALID_COLLECTION = "Una collezione del backup non è valida."
+        const val INVALID_CARD = "Una carta del backup non è valida."
+        const val IMPORT_FAILED = "Importazione non riuscita."
 
         private val gson: Gson = GsonBuilder().serializeNulls().create()
+        private val backupType: java.lang.reflect.Type =
+            object : TypeToken<CollectionBackup>() {}.type
 
-        fun toJson(backup: CollectionBackup): String = gson.toJson(backup)
+        fun toJson(backup: CollectionBackup): String {
+            // Always write "version" ourselves. It is a constant (1), so R8 can
+            // inline the field and drop it from the instance even when names are kept.
+            val obj = gson.toJsonTree(backup).asJsonObject
+            obj.addProperty("version", VERSION)
+            return gson.toJson(obj)
+        }
 
         fun parse(json: String): CollectionBackup {
-            val backup = try {
-                gson.fromJson(json, CollectionBackup::class.java)
+            val trimmed = json.trim()
+            if (trimmed.isEmpty()) throw IllegalArgumentException(EMPTY_JSON)
+            val element = try {
+                JsonParser.parseString(trimmed)
             } catch (e: JsonSyntaxException) {
-                throw IllegalArgumentException("Backup JSON non valido.", e)
-            } ?: throw IllegalArgumentException("Backup JSON vuoto.")
-            if (backup.version != VERSION) {
-                throw IllegalArgumentException("Versione backup non supportata (${backup.version}).")
+                throw IllegalArgumentException(INVALID_JSON, e)
+            } catch (e: RuntimeException) {
+                throw IllegalArgumentException(INVALID_JSON, e)
+            }
+            if (element == null || element.isJsonNull) throw IllegalArgumentException(EMPTY_JSON)
+            validateElement(element)
+            val backup = try {
+                gson.fromJson<CollectionBackup>(element, backupType)
+            } catch (e: JsonSyntaxException) {
+                throw IllegalArgumentException(INVALID_JSON, e)
+            } catch (e: ClassCastException) {
+                throw IllegalArgumentException(INVALID_JSON, e)
+            } catch (e: IllegalStateException) {
+                throw IllegalArgumentException(INVALID_JSON, e)
+            } ?: throw IllegalArgumentException(EMPTY_JSON)
+            try {
+                validateBackup(backup)
+            } catch (e: ClassCastException) {
+                throw IllegalArgumentException(INVALID_JSON, e)
             }
             return backup
+        }
+
+        /** Human-facing import error: never show a raw SQLite message. */
+        fun importUserMessage(error: Throwable): String {
+            val chain = generateSequence(error) { it.cause }.toList()
+            if (chain.any { it.javaClass.simpleName.contains("SQLite", ignoreCase = true) }) {
+                return IMPORT_FAILED
+            }
+            val message = error.message?.trim().orEmpty()
+            if (message.isEmpty()) return IMPORT_FAILED
+            val lower = message.lowercase()
+            if ("constraint" in lower || "sqlite" in lower) return IMPORT_FAILED
+            return message
+        }
+
+        fun unsupportedVersionMessage(version: Int): String =
+            "Versione backup non supportata ($version)."
+
+        private fun validateElement(element: JsonElement) {
+            if (!element.isJsonObject) throw IllegalArgumentException(INVALID_JSON)
+            val obj = element.asJsonObject
+            val versionEl = obj.get("version") ?: throw IllegalArgumentException(MISSING_VERSION)
+            val version = try {
+                if (!versionEl.isJsonPrimitive || !versionEl.asJsonPrimitive.isNumber) {
+                    throw IllegalArgumentException(MISSING_VERSION)
+                }
+                versionEl.asInt
+            } catch (e: IllegalArgumentException) {
+                throw e
+            } catch (e: RuntimeException) {
+                throw IllegalArgumentException(MISSING_VERSION, e)
+            }
+            if (version != VERSION) throw IllegalArgumentException(unsupportedVersionMessage(version))
+            val collectionsEl = obj.get("collections") ?: throw IllegalArgumentException(MISSING_COLLECTIONS)
+            if (!collectionsEl.isJsonArray) throw IllegalArgumentException(MISSING_COLLECTIONS)
+            for (item in collectionsEl.asJsonArray) {
+                if (item == null || !item.isJsonObject) throw IllegalArgumentException(INVALID_COLLECTION)
+                val cardsEl = item.asJsonObject.get("cards")
+                if (cardsEl == null || cardsEl.isJsonNull) continue
+                if (!cardsEl.isJsonArray) throw IllegalArgumentException(INVALID_COLLECTION)
+                for (card in cardsEl.asJsonArray) {
+                    if (card == null || !card.isJsonObject) throw IllegalArgumentException(INVALID_CARD)
+                }
+            }
+        }
+
+        private fun validateBackup(backup: CollectionBackup) {
+            if (backup.version != VERSION) {
+                throw IllegalArgumentException(unsupportedVersionMessage(backup.version))
+            }
+            // Touch every typed element so a leftover LinkedTreeMap fails here,
+            // with an Italian message, not later in the Settings dialog.
+            for (collection in backup.collections) {
+                requireBackupCollection(collection)
+                for (card in collection.cards) {
+                    requireBackupCard(card)
+                }
+            }
+        }
+
+        private fun requireBackupCollection(value: Any?) {
+            if (value !is BackupCollection) throw IllegalArgumentException(INVALID_COLLECTION)
+        }
+
+        private fun requireBackupCard(value: Any?) {
+            if (value !is BackupCard) throw IllegalArgumentException(INVALID_CARD)
         }
 
         fun fromEntities(
@@ -68,37 +170,37 @@ data class CollectionBackup(
 }
 
 data class BackupCollection(
-    val name: String = "",
-    val createdAt: Long = 0L,
-    val cards: List<BackupCard> = emptyList(),
+    @field:SerializedName("name") val name: String = "",
+    @field:SerializedName("createdAt") val createdAt: Long = 0L,
+    @field:SerializedName("cards") val cards: List<BackupCard> = emptyList(),
 )
 
 /** Card fields without Room ids. */
 data class BackupCard(
-    val game: Game = Game.MTG,
-    val name: String = "",
-    val setCode: String = "",
-    val setName: String = "",
-    val collectorNumber: String = "",
-    val scryfallId: String? = null,
-    val tcgplayerId: String? = null,
-    val imageUrl: String? = null,
-    val quantity: Int = 1,
-    val language: String = "",
-    val condition: String = "",
-    val foil: Boolean = false,
-    val priceEur: String? = null,
-    val priceEurFoil: String? = null,
-    val priceUsd: String? = null,
-    val priceUsdFoil: String? = null,
-    val priceCurrency: String? = null,
-    val priceSource: String? = null,
-    val catalogName: String? = null,
-    val catalogScryfallId: String? = null,
-    val createdAt: Long = 0L,
-    val variant: String? = null,
-    val tcgdexId: String? = null,
-    val manualPriceEur: String? = null,
+    @field:SerializedName("game") val game: Game = Game.MTG,
+    @field:SerializedName("name") val name: String = "",
+    @field:SerializedName("setCode") val setCode: String = "",
+    @field:SerializedName("setName") val setName: String = "",
+    @field:SerializedName("collectorNumber") val collectorNumber: String = "",
+    @field:SerializedName("scryfallId") val scryfallId: String? = null,
+    @field:SerializedName("tcgplayerId") val tcgplayerId: String? = null,
+    @field:SerializedName("imageUrl") val imageUrl: String? = null,
+    @field:SerializedName("quantity") val quantity: Int = 1,
+    @field:SerializedName("language") val language: String = "",
+    @field:SerializedName("condition") val condition: String = "",
+    @field:SerializedName("foil") val foil: Boolean = false,
+    @field:SerializedName("priceEur") val priceEur: String? = null,
+    @field:SerializedName("priceEurFoil") val priceEurFoil: String? = null,
+    @field:SerializedName("priceUsd") val priceUsd: String? = null,
+    @field:SerializedName("priceUsdFoil") val priceUsdFoil: String? = null,
+    @field:SerializedName("priceCurrency") val priceCurrency: String? = null,
+    @field:SerializedName("priceSource") val priceSource: String? = null,
+    @field:SerializedName("catalogName") val catalogName: String? = null,
+    @field:SerializedName("catalogScryfallId") val catalogScryfallId: String? = null,
+    @field:SerializedName("createdAt") val createdAt: Long = 0L,
+    @field:SerializedName("variant") val variant: String? = null,
+    @field:SerializedName("tcgdexId") val tcgdexId: String? = null,
+    @field:SerializedName("manualPriceEur") val manualPriceEur: String? = null,
 ) {
     fun toEntity(collectionId: Long): CardEntryEntity = CardEntryEntity(
         collectionId = collectionId,
