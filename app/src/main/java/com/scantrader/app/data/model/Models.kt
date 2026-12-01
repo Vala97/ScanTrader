@@ -201,6 +201,8 @@ data class IdentifiedCard(
     val ctBlueprintId: Int? = null,
     /** CardTrader rarity (`Common`, `Showcase`, `Alternate Art`, …). Riftbound uses it for the foil default. */
     val rarity: String? = null,
+    /** Scryfall `released_at` (`YYYY-MM-DD`) when the catalog object included it. */
+    val releasedAt: String? = null,
 ) {
     /** Pokémon has no foil price. Magic keeps the foil EUR when the copy is foil. */
     fun priceForExport(foil: Boolean): String? =

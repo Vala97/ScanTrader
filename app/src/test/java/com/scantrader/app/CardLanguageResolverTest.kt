@@ -124,7 +124,7 @@ class CardLanguageResolverTest {
             override suspend fun cardBySetNumberLang(set: String, number: String, lang: String): ScryfallCard =
                 error("unused")
             override suspend fun cardById(id: String): ScryfallCard = error("unused")
-            override suspend fun search(query: String, unique: String): ScryfallSearchResponse = error("unused")
+            override suspend fun search(query: String, unique: String, page: Int): ScryfallSearchResponse = error("unused")
             override suspend fun namedFuzzy(fuzzy: String): ScryfallCard = error("unused")
             override suspend fun namedFuzzyInSet(fuzzy: String, set: String): ScryfallCard = error("unused")
         })

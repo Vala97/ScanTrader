@@ -9,6 +9,7 @@ import com.scantrader.app.network.cardtrader.CardTraderCatalog
 import com.scantrader.app.network.cardtrader.CtBlueprint
 import com.scantrader.app.network.cardtrader.CtExpansion
 import com.scantrader.app.network.cardtrader.CtProduct
+import kotlinx.coroutines.CancellationException
 
 /**
  * Cheapest CardTrader listing for one language and condition. No token means no call.
@@ -40,6 +41,7 @@ class CardTraderPrices(
             val blueprintId = findMtgBlueprintId(card.setCode, ids) ?: return null
             quoteListings(blueprintId, card.game, language, condition, foil, "CardTrader price failed")
         }.onFailure {
+            if (it is CancellationException) throw it
             com.scantrader.app.scan.ScanDebug.w("CardTrader price failed", it)
         }.getOrNull()
     }
@@ -64,6 +66,7 @@ class CardTraderPrices(
                 },
             )
         }.onFailure {
+            if (it is CancellationException) throw it
             com.scantrader.app.scan.ScanDebug.w("One Piece blueprint lookup failed", it)
         }.getOrNull()
     }
@@ -115,7 +118,7 @@ class CardTraderPrices(
             condition = conditionName,
             foil = foil,
         )
-    }.onFailure { com.scantrader.app.scan.ScanDebug.w(failure, it) }.getOrNull()
+    }.onFailure { if (it is CancellationException) throw it; com.scantrader.app.scan.ScanDebug.w(failure, it) }.getOrNull()
 
     private suspend fun loadRows(blueprintId: Int, game: Game, language: String?, foil: Boolean): List<CtProduct> {
         if (!game.foilChoice) return api.products(blueprintId, language).values.flatten()

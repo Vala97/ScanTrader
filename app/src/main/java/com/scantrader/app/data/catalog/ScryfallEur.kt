@@ -100,7 +100,7 @@ class ScryfallEurPrices(
             return PriceQuote(stored, "EUR", ScryfallEur.EXACT)
         }
         val exactCard = card.scryfallId?.let { id ->
-            runCatching { scryfall.cardById(id) }.getOrNull()
+            runCatching { scryfall.cardById(id) }.getOrNullRethrowingCancel()
         }
         val exact = exactCard?.toEurPrint()
             ?: EurPrint(eur = card.priceEur, eurFoil = card.priceEurFoil, id = card.scryfallId)
@@ -121,15 +121,15 @@ class ScryfallEurPrices(
         val set = card.setCode.ifBlank { exact?.set.orEmpty() }
         val number = card.collectorNumber.ifBlank { exact?.collectorNumber.orEmpty() }
         if (set.isBlank() || number.isBlank()) return null
-        return runCatching { scryfall.cardBySetNumberLang(set, number, "en") }.getOrNull()
-            ?: runCatching { scryfall.cardBySetAndNumber(set, number) }.getOrNull()
+        return runCatching { scryfall.cardBySetNumberLang(set, number, "en") }.getOrNullRethrowingCancel()
+            ?: runCatching { scryfall.cardBySetAndNumber(set, number) }.getOrNullRethrowingCancel()
     }
 
     private suspend fun otherPrints(oracleId: String?): List<EurPrint> {
         if (oracleId.isNullOrBlank()) return emptyList()
         val response = runCatching {
             scryfall.search("oracleid:$oracleId game:paper", unique = "prints")
-        }.getOrNull() ?: return emptyList()
+        }.getOrNullRethrowingCancel() ?: return emptyList()
         return response.data.map { it.toEurPrint() }
     }
 

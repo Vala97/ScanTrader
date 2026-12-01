@@ -29,6 +29,7 @@ interface ScryfallApi {
     suspend fun search(
         @Query("q") query: String,
         @Query("unique") unique: String = "prints",
+        @Query("page") page: Int = 1,
     ): ScryfallSearchResponse
 
     /** One closest English (or printed) card. 404 when nothing is close. */
@@ -63,6 +64,8 @@ data class ScryfallSetPage(
 
 data class ScryfallSearchResponse(
     val data: List<ScryfallCard> = emptyList(),
+    @SerializedName("has_more") val hasMore: Boolean = false,
+    @SerializedName("next_page") val nextPage: String? = null,
 )
 
 data class ScryfallCard(

@@ -55,7 +55,7 @@ class ScryfallGateTest {
 
             override suspend fun cardById(id: String): ScryfallCard = error("unused")
 
-            override suspend fun search(query: String, unique: String): ScryfallSearchResponse {
+            override suspend fun search(query: String, unique: String, page: Int): ScryfallSearchResponse {
                 calls++
                 throw notFound()
             }
@@ -89,7 +89,7 @@ class ScryfallGateTest {
 
             override suspend fun cardById(id: String): ScryfallCard = error("unused")
 
-            override suspend fun search(query: String, unique: String): ScryfallSearchResponse {
+            override suspend fun search(query: String, unique: String, page: Int): ScryfallSearchResponse {
                 calls++
                 error("should not be called")
             }
@@ -123,7 +123,7 @@ class ScryfallGateTest {
 
             override suspend fun cardById(id: String): ScryfallCard = error("unused")
 
-            override suspend fun search(query: String, unique: String): ScryfallSearchResponse =
+            override suspend fun search(query: String, unique: String, page: Int): ScryfallSearchResponse =
                 error("unused")
 
             override suspend fun namedFuzzy(fuzzy: String): ScryfallCard = error("unused")
