@@ -5,6 +5,21 @@ Il formato segue [Keep a Changelog](https://keepachangelog.com/it-IT/1.1.0/).
 
 ## [Non rilasciato]
 
+## [0.7] - 2026-12-01
+
+### Aggiunto
+- Magic: in «Cerca / cambia stampa» compaiono tutte le edizioni cartacee della carta, in tutti i set, con la stampa riconosciuta per prima e le altre per anno di uscita (l'anno è nella riga). Se la rete non risponde restano i candidati della scansione. Una stampa scelta dall'elenco esteso si può salvare (#52).
+- Barra di scorrimento veloce sul bordo destro della collezione (#50).
+
+### Cambiato
+- «Cerca nel catalogo» per Magic cerca in tutti i set: solo il nome mostra tutte le stampe; nome e numero (per esempio `Lightning Bolt 161`) mostrano solo quel numero, o tutte le stampe del nome se non c'è; un nome inesatto passa da Scryfall (fuzzy) e poi da tutte le stampe (#52).
+- Senza una carta selezionata, il titolo della schermata di conferma è «Cerca carta» invece di «Conferma carta» (#52).
+- Cambiando stampa in fretta, il prezzo di una stampa già lasciata non sostituisce quello della stampa scelta (#52).
+- La stringa del pop-up di scelta dell'importazione («Aggiungi» / «Sostituisci») è stata corretta.
+
+### Corretto
+- Importazione dei backup JSON: non va più in crash dopo l'importazione e la collezione si importa. I backup esportati dalla 0.7 sono compatibili (nomi canonici e versione nel file); quelli creati con le versioni precedenti alla 0.7 non sono importabili (#51).
+
 ## [0.6] - 2026-11-23
 
 ### Aggiunto
