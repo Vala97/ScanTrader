@@ -442,7 +442,7 @@ fun SettingsScreen(
                 Text(
                     "Il file ha ${backup.collections.size} collezioni ($cards carte).\n\n" +
                         "Aggiungi: crea collezioni nuove (nomi già presenti diventano «… (import)»).\n" +
-                        "Sostituisci: cancella le collezioni attuali (tranne Cardtrader dal tracker) e ripristina dal file.",
+                        "Sostituisci: cancella le collezioni locali attuali e importa le nuove.",
                 )
             },
             confirmButton = {
