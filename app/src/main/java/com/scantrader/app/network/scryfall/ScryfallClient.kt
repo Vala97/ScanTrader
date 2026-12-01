@@ -57,9 +57,30 @@ class ScryfallClient(
         }
     }
 
-    suspend fun search(query: String, unique: String = "prints"): ScryfallSearchResponse {
-        val key = "q:${gate.normalize(query)}:$unique"
-        return read(key) { api.search(query, unique) }
+    suspend fun search(query: String, unique: String = "prints", page: Int = 1): ScryfallSearchResponse {
+        val key = "q:${gate.normalize(query)}:$unique:$page"
+        return read(key) { api.search(query, unique, page) }
+    }
+
+    /**
+     * Follows `has_more` / page numbers up to [maxPages]. Spacing and 429
+     * handling stay in [guarded].
+     */
+    suspend fun searchAllPages(
+        query: String,
+        unique: String = "prints",
+        maxPages: Int = 8,
+    ): List<ScryfallCard> {
+        val out = ArrayList<ScryfallCard>()
+        var page = 1
+        val cap = maxPages.coerceAtLeast(1)
+        while (page <= cap) {
+            val response = search(query, unique, page)
+            out += response.data
+            if (!response.hasMore || response.data.isEmpty()) break
+            page++
+        }
+        return out
     }
 
     /**

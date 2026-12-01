@@ -222,7 +222,7 @@ class ScryfallEurTest {
             return byId ?: error("missing id")
         }
 
-        override suspend fun search(query: String, unique: String): ScryfallSearchResponse {
+        override suspend fun search(query: String, unique: String, page: Int): ScryfallSearchResponse {
             calls += "search"
             return ScryfallSearchResponse(prints)
         }

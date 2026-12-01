@@ -48,6 +48,7 @@ import com.scantrader.app.scan.ZoomFraming
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
 import kotlin.coroutines.coroutineContext
@@ -2491,8 +2492,15 @@ class ConfirmViewModel(private val app: ScanTraderApp) : ViewModel() {
             ScanDefaults(CardLanguage.ENGLISH, CardCondition.NEAR_MINT),
         )
     val candidates: StateFlow<List<IdentifiedCard>> = app.scanSession.candidatesFlow
+    /**
+     * Confirm list for Magic (all paper prints). Scan [candidates] stay untouched
+     * so match notes and autosave keep using the recognition result.
+     */
+    val printings = MutableStateFlow<List<IdentifiedCard>>(emptyList())
     val searching = MutableStateFlow(false)
     val saving = MutableStateFlow(false)
+    private var printingsJob: Job? = null
+    private var priceJob: Job? = null
     val parsed get() = app.scanSession.parsed
     val errorMessage get() = app.scanSession.errorMessage
     val preferredCollectionId: Long? get() = app.scanSession.targetCollectionId
@@ -2519,10 +2527,43 @@ class ConfirmViewModel(private val app: ScanTraderApp) : ViewModel() {
         app.scanSession.candidates = app.scanSession.candidates.toList()
     }
 
+    /**
+     * Fills [printings] with every paper printing of this Magic name.
+     * On failure or a missing network, falls back to the current scan candidates.
+     * Other games keep showing [candidates] only.
+     */
+    fun loadMtgPrintings(current: IdentifiedCard?) {
+        val card = current ?: candidates.value.firstOrNull()
+        if (card == null || card.game != Game.MTG) {
+            printingsJob?.cancel()
+            printings.value = emptyList()
+            return
+        }
+        val title = card.catalogName?.takeIf { it.isNotBlank() } ?: card.name
+        printingsJob?.cancel()
+        printingsJob = viewModelScope.launch {
+            val fallback = candidates.value
+            try {
+                val list = app.catalog.listMtgPrintings(title, current = card)
+                printings.value = list.ifEmpty { fallback }
+            } catch (c: CancellationException) {
+                throw c
+            } catch (_: Throwable) {
+                printings.value = fallback
+            }
+        }
+    }
+
     fun search(query: String) {
         viewModelScope.launch {
             searching.value = true
             try {
+                if (app.scanSession.game == Game.MTG) {
+                    printingsJob?.cancel()
+                    val current = candidates.value.firstOrNull()
+                    printings.value = app.catalog.searchMtgPrintings(query, current)
+                    return@launch
+                }
                 val parsedText = app.scanSession.parsed
                     ?: com.scantrader.app.data.model.ParsedCardText(query, null, null)
                 val hits = app.catalog.identify(app.scanSession.game, parsedText, query)
@@ -2530,17 +2571,42 @@ class ConfirmViewModel(private val app: ScanTraderApp) : ViewModel() {
                 val ranked = if (fingerprint != null && hits.isNotEmpty()) {
                     runCatching {
                         app.visualRanker.rank(fingerprint, hits, parsedText)
-                    }.getOrDefault(hits)
+                    }.onFailure { if (it is CancellationException) throw it }
+                        .getOrDefault(hits)
                 } else {
                     hits
                 }
                 val fused = com.scantrader.app.vision.MatchFusion.fuse(ranked, parsedText)
                 app.scanSession.candidates = fused
             } catch (t: Throwable) {
-                app.scanSession.candidates = emptyList()
+                if (t is CancellationException) throw t
+                if (app.scanSession.game == Game.MTG) {
+                    printings.value = candidates.value
+                } else {
+                    app.scanSession.candidates = emptyList()
+                }
                 if (app.scanSession.game == Game.RIFTBOUND) app.scanSession.errorMessage = t.message
             } finally {
                 searching.value = false
+            }
+        }
+    }
+
+    /** Cancels an in-flight quote before fetching the price of the newly selected print. */
+    suspend fun refreshPrice(
+        card: IdentifiedCard,
+        language: CardLanguage,
+        condition: CardCondition,
+        foil: Boolean,
+    ): IdentifiedCard {
+        priceJob?.cancel()
+        return kotlinx.coroutines.coroutineScope {
+            val requested = async { proposePrice(card, language, condition, foil) }
+            priceJob = requested
+            try {
+                requested.await()
+            } finally {
+                if (priceJob === requested) priceJob = null
             }
         }
     }

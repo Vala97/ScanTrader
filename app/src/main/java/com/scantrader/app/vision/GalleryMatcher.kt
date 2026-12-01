@@ -365,6 +365,7 @@ class GalleryMatcher(
             ocrScore = ocrScore,
             visualScore = visualScore,
             galleryScore = visualScore,
+            releasedAt = releasedAt?.takeIf { it.isNotBlank() },
         )
 
     private fun formatEur(value: Double?): String? {

@@ -85,6 +85,7 @@ fun ConfirmScreen(
     onSaved: () -> Unit,
 ) {
     val candidates by viewModel.candidates.collectAsStateWithLifecycle()
+    val printings by viewModel.printings.collectAsStateWithLifecycle()
     val collections by viewModel.collections.collectAsStateWithLifecycle()
     val defaults by viewModel.defaults.collectAsStateWithLifecycle()
     val searching by viewModel.searching.collectAsStateWithLifecycle()
@@ -192,13 +193,19 @@ fun ConfirmScreen(
 
     fun doSave() {
         val card = selected ?: return
-        if (viewModel.candidates.value.none { it.identityKey() == card.identityKey() }) return
+        if (!ConfirmSelection.canSave(card, viewModel.candidates.value, viewModel.printings.value)) return
         val target = collectionId ?: return
         cancelAutoSave(AutoSaveControl.Gesture.TAP)
         viewModel.save(card, target, quantity, language, condition, foil, onSaved)
     }
 
     LaunchedEffect(Unit) { viewModel.reload() }
+    val printingsTitle = (selected?.catalogName?.takeIf { it.isNotBlank() } ?: selected?.name)
+        ?: (candidates.firstOrNull()?.catalogName?.takeIf { it.isNotBlank() } ?: candidates.firstOrNull()?.name)
+    val printingsGame = selected?.game ?: candidates.firstOrNull()?.game
+    LaunchedEffect(printingsTitle, printingsGame) {
+        viewModel.loadMtgPrintings(selected ?: candidates.firstOrNull())
+    }
     LaunchedEffect(defaults) {
         condition = viewModel.sessionCondition ?: defaults.condition
         if (!languageTouched && !defaults.detectCardLanguage) {
@@ -250,7 +257,7 @@ fun ConfirmScreen(
     }
     LaunchedEffect(selected?.identityKey(), language, condition, foil) {
         val card = selected ?: return@LaunchedEffect
-        val priced = viewModel.proposePrice(card, language, condition, foil)
+        val priced = viewModel.refreshPrice(card, language, condition, foil)
         autoSaveCancelledState.value = AutoSaveControl.onProgrammaticUpdate(
             autoSaveCancelledState.value,
             AutoSaveControl.Program.PRICE,
@@ -269,10 +276,17 @@ fun ConfirmScreen(
     val lockedMismatchNow = lockedNow != null && !userPickedState.value &&
         selected?.identityKey() != lockedNow &&
         preferredNow?.identityKey() == lockedNow
-    // Follow the live list in this frame. A catalog lookup clears it, so the
-    // previous card cannot stay on screen until the next effect runs.
-    if ((selected == null || candidates.none { sameCard(it, selected) } || lockedMismatchNow) &&
-        selected != preferredNow
+    // Follow the live list in this frame, unless the user already picked a
+    // printing (including one that only exists in the expanded list).
+    if (
+        ConfirmSelection.shouldFollowLiveList(
+            selected = selected,
+            preferred = preferredNow,
+            candidates = candidates,
+            printings = printings,
+            userPicked = userPickedState.value,
+            lockedMismatch = lockedMismatchNow,
+        )
     ) {
         selected = preferredNow
     }
@@ -623,10 +637,11 @@ fun ConfirmScreen(
                     modifier = Modifier.fillMaxWidth(),
                 ) { Text(if (searching) "Ricerca…" else "Cerca nel catalogo") }
             }
-            if (candidates.isEmpty()) {
+            val displayed = if (printings.isNotEmpty()) printings else candidates
+            if (displayed.isEmpty()) {
                 item { Text("Nessun candidato. Controlla il nome, il set o il numero collezionista.") }
             }
-            items(candidates, key = { candidateKey(it) }) { card ->
+            items(displayed, key = { candidateKey(it) }) { card ->
                 val isSelected = sameCard(selected, card)
                 ElevatedCard(
                     shape = MaterialTheme.shapes.large,
@@ -657,7 +672,14 @@ fun ConfirmScreen(
                         )
                         Column(Modifier.weight(1f)) {
                             Text(card.name, style = MaterialTheme.typography.titleMedium)
-                            Text("${card.setName} (${card.setCode.uppercase()}) · ${card.collectorNumber}")
+                            Text(
+                                buildString {
+                                    append("${card.setName} (${card.setCode.uppercase()}) · ${card.collectorNumber}")
+                                    card.releasedAt?.take(4)?.takeIf { it.length == 4 }?.let { year ->
+                                        append(" · $year")
+                                    }
+                                },
+                            )
                             val listPrice = card.priceEur
                             if (!listPrice.isNullOrBlank()) {
                                 Text(

@@ -44,6 +44,22 @@ class CatalogLookup(
             .take(12)
     }
 
+    /**
+     * Every paper printing of [name] for the confirm list.
+     * Leaves [identify] (and therefore recognition) unchanged.
+     */
+    suspend fun listMtgPrintings(
+        name: String,
+        current: IdentifiedCard? = null,
+        collectorNumber: String? = null,
+    ): List<IdentifiedCard> = MtgPrintings.load(scryfall, name, current, collectorNumber)
+
+    /** Manual "Cerca nel catalogo" for Magic: all sets, optional collector, fuzzy fallback. */
+    suspend fun searchMtgPrintings(
+        userQuery: String,
+        current: IdentifiedCard? = null,
+    ): List<IdentifiedCard> = MtgPrintings.searchUserQuery(scryfall, userQuery, current)
+
     private suspend fun lookupMtg(parsed: ParsedCardText, name: String?): List<IdentifiedCard> {
         val rawSets = OcrParser.setCodeCandidates(parsed.setCode)
             .filter { code -> code.any { it.isLetter() } && code.count { it.isDigit() } < 3 }
@@ -885,6 +901,7 @@ class CatalogLookup(
             catalogLang = lang?.trim()?.lowercase(Locale.ROOT)?.takeIf { it.isNotBlank() },
             finish = com.scantrader.app.scan.CardFinish.from(finishes, frameEffects, promoTypes),
             ocrScore = ocrScore,
+            releasedAt = releasedAt?.takeIf { it.isNotBlank() },
         )
 
     private fun TcgdexCard.toIdentified(): IdentifiedCard {

@@ -54,7 +54,7 @@ class CatalogLookupTest {
 
             override suspend fun cardById(id: String): ScryfallCard = error("unused")
 
-            override suspend fun search(query: String, unique: String): ScryfallSearchResponse {
+            override suspend fun search(query: String, unique: String, page: Int): ScryfallSearchResponse {
                 queries += query
                 val q = query.lowercase()
                 if (q.contains("cn:64") && q.contains("!\"frogtosser banneret\"")) {
@@ -267,7 +267,7 @@ class CatalogLookupTest {
 
             override suspend fun cardById(id: String): ScryfallCard = error("unused")
 
-            override suspend fun search(query: String, unique: String): ScryfallSearchResponse {
+            override suspend fun search(query: String, unique: String, page: Int): ScryfallSearchResponse {
                 queries += query
                 if (query.contains("set:hob") && query.contains("Ravening Warg")) {
                     return ScryfallSearchResponse(listOf(warg))
@@ -332,7 +332,7 @@ class CatalogLookupTest {
 
             override suspend fun cardById(id: String): ScryfallCard = error("unused")
 
-            override suspend fun search(query: String, unique: String): ScryfallSearchResponse = throw notFound()
+            override suspend fun search(query: String, unique: String, page: Int): ScryfallSearchResponse = throw notFound()
 
             override suspend fun namedFuzzy(fuzzy: String): ScryfallCard = throw notFound()
 
@@ -379,7 +379,7 @@ class CatalogLookupTest {
 
             override suspend fun cardById(id: String): ScryfallCard = error("unused")
 
-            override suspend fun search(query: String, unique: String): ScryfallSearchResponse {
+            override suspend fun search(query: String, unique: String, page: Int): ScryfallSearchResponse {
                 queries += query
                 if (query.contains("set:hob") && query.contains("name:/gobli/")) {
                     return ScryfallSearchResponse(listOf(goblinTown))
@@ -491,7 +491,7 @@ class CatalogLookupTest {
 
             override suspend fun cardById(id: String): ScryfallCard = error("unused")
 
-            override suspend fun search(query: String, unique: String): ScryfallSearchResponse = throw notFound()
+            override suspend fun search(query: String, unique: String, page: Int): ScryfallSearchResponse = throw notFound()
 
             override suspend fun namedFuzzy(fuzzy: String): ScryfallCard = throw notFound()
 
@@ -550,7 +550,7 @@ class CatalogLookupTest {
 
             override suspend fun cardById(id: String): ScryfallCard = error("unused")
 
-            override suspend fun search(query: String, unique: String): ScryfallSearchResponse {
+            override suspend fun search(query: String, unique: String, page: Int): ScryfallSearchResponse {
                 queries += query
                 if (query.contains("set:div")) error("invalid set reached Scryfall: $query")
                 if (query.contains("cn:34") && query.contains("Teoria Perfezionata")) {
@@ -651,7 +651,7 @@ class CatalogLookupTest {
 
             override suspend fun cardById(id: String): ScryfallCard = error("unused")
 
-            override suspend fun search(query: String, unique: String): ScryfallSearchResponse =
+            override suspend fun search(query: String, unique: String, page: Int): ScryfallSearchResponse =
                 error("unused")
 
             override suspend fun namedFuzzy(fuzzy: String): ScryfallCard = error("unused")
@@ -716,7 +716,7 @@ class CatalogLookupTest {
 
             override suspend fun cardById(id: String): ScryfallCard = error("unused")
 
-            override suspend fun search(query: String, unique: String): ScryfallSearchResponse =
+            override suspend fun search(query: String, unique: String, page: Int): ScryfallSearchResponse =
                 error("unused")
 
             override suspend fun namedFuzzy(fuzzy: String): ScryfallCard = error("unused")
@@ -761,7 +761,7 @@ class CatalogLookupTest {
 
         override suspend fun cardById(id: String): ScryfallCard = error("unused")
 
-        override suspend fun search(query: String, unique: String): ScryfallSearchResponse {
+        override suspend fun search(query: String, unique: String, page: Int): ScryfallSearchResponse {
             if (query.contains("!\"Mirkwood\"")) {
                 return ScryfallSearchResponse(cards.filter { it.name == "Mirkwood" })
             }
@@ -785,7 +785,7 @@ class CatalogLookupTest {
         override suspend fun cardBySetNumberLang(set: String, number: String, lang: String): ScryfallCard =
             error("unused")
         override suspend fun cardById(id: String): ScryfallCard = error("unused")
-        override suspend fun search(query: String, unique: String): ScryfallSearchResponse = error("unused")
+        override suspend fun search(query: String, unique: String, page: Int): ScryfallSearchResponse = error("unused")
         override suspend fun namedFuzzy(fuzzy: String): ScryfallCard = error("unused")
 
         override suspend fun namedFuzzyInSet(fuzzy: String, set: String): ScryfallCard = error("unused")
