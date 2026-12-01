@@ -5,6 +5,7 @@ import com.google.gson.GsonBuilder
 import com.google.gson.JsonElement
 import com.google.gson.JsonParser
 import com.google.gson.JsonSyntaxException
+import com.google.gson.annotations.SerializedName
 import com.google.gson.reflect.TypeToken
 import com.scantrader.app.data.db.CardEntryEntity
 import com.scantrader.app.data.db.CollectionEntity
@@ -14,9 +15,9 @@ import com.scantrader.app.data.model.Game
 enum class CollectionImportMode { Add, Replace }
 
 data class CollectionBackup(
-    val version: Int = VERSION,
-    val exportedAt: Long = System.currentTimeMillis(),
-    val collections: List<BackupCollection> = emptyList(),
+    @field:SerializedName("version") val version: Int = VERSION,
+    @field:SerializedName("exportedAt") val exportedAt: Long = System.currentTimeMillis(),
+    @field:SerializedName("collections") val collections: List<BackupCollection> = emptyList(),
 ) {
     companion object {
         const val VERSION = 1
@@ -33,7 +34,13 @@ data class CollectionBackup(
         private val backupType: java.lang.reflect.Type =
             object : TypeToken<CollectionBackup>() {}.type
 
-        fun toJson(backup: CollectionBackup): String = gson.toJson(backup)
+        fun toJson(backup: CollectionBackup): String {
+            // Always write "version" ourselves. It is a constant (1), so R8 can
+            // inline the field and drop it from the instance even when names are kept.
+            val obj = gson.toJsonTree(backup).asJsonObject
+            obj.addProperty("version", VERSION)
+            return gson.toJson(obj)
+        }
 
         fun parse(json: String): CollectionBackup {
             val trimmed = json.trim()
@@ -163,37 +170,37 @@ data class CollectionBackup(
 }
 
 data class BackupCollection(
-    val name: String = "",
-    val createdAt: Long = 0L,
-    val cards: List<BackupCard> = emptyList(),
+    @field:SerializedName("name") val name: String = "",
+    @field:SerializedName("createdAt") val createdAt: Long = 0L,
+    @field:SerializedName("cards") val cards: List<BackupCard> = emptyList(),
 )
 
 /** Card fields without Room ids. */
 data class BackupCard(
-    val game: Game = Game.MTG,
-    val name: String = "",
-    val setCode: String = "",
-    val setName: String = "",
-    val collectorNumber: String = "",
-    val scryfallId: String? = null,
-    val tcgplayerId: String? = null,
-    val imageUrl: String? = null,
-    val quantity: Int = 1,
-    val language: String = "",
-    val condition: String = "",
-    val foil: Boolean = false,
-    val priceEur: String? = null,
-    val priceEurFoil: String? = null,
-    val priceUsd: String? = null,
-    val priceUsdFoil: String? = null,
-    val priceCurrency: String? = null,
-    val priceSource: String? = null,
-    val catalogName: String? = null,
-    val catalogScryfallId: String? = null,
-    val createdAt: Long = 0L,
-    val variant: String? = null,
-    val tcgdexId: String? = null,
-    val manualPriceEur: String? = null,
+    @field:SerializedName("game") val game: Game = Game.MTG,
+    @field:SerializedName("name") val name: String = "",
+    @field:SerializedName("setCode") val setCode: String = "",
+    @field:SerializedName("setName") val setName: String = "",
+    @field:SerializedName("collectorNumber") val collectorNumber: String = "",
+    @field:SerializedName("scryfallId") val scryfallId: String? = null,
+    @field:SerializedName("tcgplayerId") val tcgplayerId: String? = null,
+    @field:SerializedName("imageUrl") val imageUrl: String? = null,
+    @field:SerializedName("quantity") val quantity: Int = 1,
+    @field:SerializedName("language") val language: String = "",
+    @field:SerializedName("condition") val condition: String = "",
+    @field:SerializedName("foil") val foil: Boolean = false,
+    @field:SerializedName("priceEur") val priceEur: String? = null,
+    @field:SerializedName("priceEurFoil") val priceEurFoil: String? = null,
+    @field:SerializedName("priceUsd") val priceUsd: String? = null,
+    @field:SerializedName("priceUsdFoil") val priceUsdFoil: String? = null,
+    @field:SerializedName("priceCurrency") val priceCurrency: String? = null,
+    @field:SerializedName("priceSource") val priceSource: String? = null,
+    @field:SerializedName("catalogName") val catalogName: String? = null,
+    @field:SerializedName("catalogScryfallId") val catalogScryfallId: String? = null,
+    @field:SerializedName("createdAt") val createdAt: Long = 0L,
+    @field:SerializedName("variant") val variant: String? = null,
+    @field:SerializedName("tcgdexId") val tcgdexId: String? = null,
+    @field:SerializedName("manualPriceEur") val manualPriceEur: String? = null,
 ) {
     fun toEntity(collectionId: Long): CardEntryEntity = CardEntryEntity(
         collectionId = collectionId,

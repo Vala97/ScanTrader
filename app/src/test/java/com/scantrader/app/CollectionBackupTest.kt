@@ -1,5 +1,6 @@
 package com.scantrader.app
 
+import com.google.gson.JsonParser
 import com.scantrader.app.data.db.CardEntryEntity
 import com.scantrader.app.data.db.CollectionEntity
 import com.scantrader.app.data.export.BackupCard
@@ -85,6 +86,81 @@ class CollectionBackupTest {
     }
 
     @Test
+    fun exportJsonUsesCanonicalFieldNames() {
+        val entities = listOf(
+            CollectionEntity(id = 1, name = "Inventario", createdAt = 10L),
+        )
+        val cards = mapOf(
+            1L to listOf(
+                CardEntryEntity(
+                    id = 11,
+                    collectionId = 1,
+                    game = Game.MTG,
+                    name = "Lightning Bolt",
+                    setCode = "lea",
+                    setName = "Limited Edition Alpha",
+                    collectorNumber = "161",
+                    scryfallId = "abc",
+                    tcgplayerId = null,
+                    imageUrl = "https://example/img",
+                    quantity = 2,
+                    language = "English",
+                    condition = "Near Mint",
+                    foil = false,
+                    priceEur = "1.50",
+                    priceEurFoil = null,
+                    catalogName = "Lightning Bolt",
+                    catalogScryfallId = "abc",
+                    variant = "frame:showcase",
+                    manualPriceEur = "3.00",
+                    copyKey = "x",
+                ),
+            ),
+        )
+        val backup = CollectionBackup.fromEntities(entities, cards, now = 99L)
+        val json = CollectionBackup.toJson(backup)
+        val obj = JsonParser.parseString(json).asJsonObject
+        assertEquals(setOf("version", "exportedAt", "collections"), obj.keySet())
+        assertEquals(CollectionBackup.VERSION, obj.get("version").asInt)
+        assertEquals(99L, obj.get("exportedAt").asLong)
+        val collection = obj.getAsJsonArray("collections")[0].asJsonObject
+        assertEquals(setOf("name", "createdAt", "cards"), collection.keySet())
+        val card = collection.getAsJsonArray("cards")[0].asJsonObject
+        assertEquals(
+            setOf(
+                "game",
+                "name",
+                "setCode",
+                "setName",
+                "collectorNumber",
+                "scryfallId",
+                "tcgplayerId",
+                "imageUrl",
+                "quantity",
+                "language",
+                "condition",
+                "foil",
+                "priceEur",
+                "priceEurFoil",
+                "priceUsd",
+                "priceUsdFoil",
+                "priceCurrency",
+                "priceSource",
+                "catalogName",
+                "catalogScryfallId",
+                "createdAt",
+                "variant",
+                "tcgdexId",
+                "manualPriceEur",
+            ),
+            card.keySet(),
+        )
+        assertEquals("MTG", card.get("game").asString)
+        val parsed = CollectionBackup.parse(json)
+        assertEquals(backup, parsed)
+    }
+
+    @Test
     fun parseFullJsonFixture() {
         val parsed = CollectionBackup.parse(FULL_FIXTURE)
         assertEquals(1, parsed.version)
@@ -152,6 +228,11 @@ class CollectionBackupTest {
         }
         assertFailsWith(CollectionBackup.MISSING_VERSION) {
             CollectionBackup.parse("""{"version":"uno","collections":[]}""")
+        }
+        // Official 0.4–0.6 (and the Pixel VC16 build) wrote obfuscated keys
+        // and omitted version. No legacy adapter: those files stay rejected.
+        assertFailsWith(CollectionBackup.MISSING_VERSION) {
+            CollectionBackup.parse("""{"a":99,"b":[]}""")
         }
     }
 
