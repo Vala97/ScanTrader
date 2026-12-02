@@ -17,8 +17,12 @@ object MarketRefresh {
         val priced: Boolean,
     )
 
-    fun canQuote(game: Game): Boolean =
-        game == Game.MTG || game == Game.RIFTBOUND || game == Game.POKEMON || game == Game.ONE_PIECE
+    /** Games with a market lookup. Every game except «Altri giochi». */
+    fun canQuote(game: Game): Boolean = when (game) {
+        Game.MTG, Game.RIFTBOUND, Game.POKEMON, Game.ONE_PIECE,
+        Game.YUGIOH, Game.DRAGON_BALL, Game.UNION_ARENA -> true
+        Game.OTHER -> false
+    }
 
     fun quoteKey(entry: CardEntryEntity): String {
         val foil = entry.foil && entry.game.foilChoice

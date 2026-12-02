@@ -5,6 +5,16 @@ Il formato segue [Keep a Changelog](https://keepachangelog.com/it-IT/1.1.0/).
 
 ## [Non rilasciato]
 
+### Aggiunto
+- Impostazioni › Prezzi › «Fonte prezzo» per gioco: Magic può usare Automatico, CardTrader o Scryfall (Cardmarket); Pokémon usa Cardmarket (TCGdex); One Piece, Riftbound, Yu-Gi-Oh!, Dragon Ball e Union Arena usano CardTrader. Se la fonte scelta non ha un prezzo si usa l'altra, quando c'è.
+- Impostazioni › Prezzi › «Prezzo massimo per condizione»: ogni condizione peggiore vale al massimo una percentuale del Near Mint (predefiniti SP 80%, MP 65%, HP 50%, Poor 35%), con «Ripristina predefiniti». Le percentuali non possono crescere scendendo di condizione.
+- In conferma, sotto il prezzo Scryfall o Cardmarket, la nota «Uguale per ogni condizione».
+
+### Cambiato
+- Prezzo CardTrader: mediana dei 5 annunci più economici (non più il singolo minimo). Una condizione peggiore non costa mai più di una migliore e resta entro la sua percentuale del Near Mint. Senza annunci Near Mint, Magic passa a Scryfall.
+- «Aggiorna prezzi» in collezione aggiorna anche Yu-Gi-Oh!, Dragon Ball e Union Arena (serve il token CardTrader).
+- Il testo del token e il riferimento del prezzo dicono «stima CardTrader» invece di «media»/«minimo».
+
 ## [0.7] - 2026-12-01
 
 ### Aggiunto

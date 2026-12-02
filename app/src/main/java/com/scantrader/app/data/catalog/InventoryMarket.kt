@@ -7,8 +7,8 @@ import com.scantrader.app.data.model.IdentifiedCard
 
 /**
  * A fresh market quote for one saved row.
- * Pokémon is Cardmarket. One Piece and Riftbound need the CardTrader token.
- * Magic keeps its CardTrader listing, then Scryfall.
+ * Pokémon is Cardmarket. One Piece, Riftbound, Yu-Gi-Oh!, Dragon Ball, and
+ * Union Arena need the CardTrader token. Magic follows its «Fonte prezzo».
  */
 object InventoryMarket {
     sealed class Result {
@@ -27,7 +27,8 @@ object InventoryMarket {
         scryfallEur: ScryfallEurPrices,
         englishScryfallId: suspend (setCode: String, collectorNumber: String) -> String?,
         pokemon: suspend (IdentifiedCard, CardLanguage) -> PriceQuote?,
-        onePieceBlueprint: suspend (IdentifiedCard) -> Int?,
+        ctGameBlueprint: suspend (IdentifiedCard) -> Int?,
+        mtgSource: PriceSource = PriceSource.AUTO,
     ): Result = when (card.game) {
         Game.POKEMON -> {
             val market = runCatching { pokemon(card, language) }.getOrNull()
@@ -37,11 +38,11 @@ object InventoryMarket {
                 Result.Priced(ListingAverage.apply(card.withoutPokemonFoil(), market, foil = false))
             }
         }
-        Game.ONE_PIECE -> {
+        Game.ONE_PIECE, Game.YUGIOH, Game.DRAGON_BALL, Game.UNION_ARENA -> {
             if (!hasCardTraderToken) {
                 Result.NeedsToken
             } else {
-                val id = runCatching { onePieceBlueprint(card) }.getOrNull()
+                val id = runCatching { ctGameBlueprint(card) }.getOrNull()
                 val market = if (id == null) {
                     null
                 } else {
@@ -83,6 +84,7 @@ object InventoryMarket {
             cardTraderPrices,
             scryfallEur,
             englishScryfallId,
+            mtgSource,
         )
         else -> Result.Unavailable
     }
@@ -96,6 +98,7 @@ object InventoryMarket {
         cardTraderPrices: CardTraderPrices,
         scryfallEur: ScryfallEurPrices,
         englishScryfallId: suspend (setCode: String, collectorNumber: String) -> String?,
+        mtgSource: PriceSource = PriceSource.AUTO,
     ): Result {
         val priced = MarketPrice.propose(
             card = card,
@@ -106,6 +109,7 @@ object InventoryMarket {
             cardTraderPrices = cardTraderPrices,
             scryfallEur = scryfallEur,
             englishScryfallId = englishScryfallId,
+            mtgSource = mtgSource,
         )
         return if (priced.priceSource.isNullOrBlank()) Result.Unavailable else Result.Priced(priced)
     }

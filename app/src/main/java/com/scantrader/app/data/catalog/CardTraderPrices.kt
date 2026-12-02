@@ -12,12 +12,15 @@ import com.scantrader.app.network.cardtrader.CtProduct
 import kotlinx.coroutines.CancellationException
 
 /**
- * Cheapest CardTrader listing for one language and condition. No token means no call.
+ * CardTrader price for one language and condition: median of the cheapest listings,
+ * then the condition rule ([ConditionPricing]). No token means no call.
  * Expansions and blueprints stay in memory; listings are read each time.
+ * The token comes only from the user's settings.
  */
 class CardTraderPrices(
     private val api: CardTraderApi,
     private val expansionResolver: CtExpansionResolver? = null,
+    private val conditionCaps: suspend () -> ConditionCaps = { ConditionCaps.DEFAULT },
     private val token: () -> String?,
 ) {
     private var expansions: List<CtExpansion>? = null
@@ -46,15 +49,19 @@ class CardTraderPrices(
         }.getOrNull()
     }
 
+    /** One Piece print of a saved row. See [ctGameBlueprintId]. */
+    suspend fun onePieceBlueprintId(card: IdentifiedCard): Int? =
+        if (card.game == Game.ONE_PIECE) ctGameBlueprintId(card) else null
+
     /**
-     * Blueprint of the saved One Piece print. Listings are still read by [quote].
+     * Blueprint of a saved print of a CardTrader-catalog game (One Piece, Dragon Ball,
+     * Yu-Gi-Oh!, Union Arena). Listings are still read by [quote].
      * No unique print means no id, so another version is not priced in its place.
      */
-    suspend fun onePieceBlueprintId(card: IdentifiedCard): Int? {
+    suspend fun ctGameBlueprintId(card: IdentifiedCard): Int? {
         if (token()?.isBlank() != false) return null
-        if (card.game != Game.ONE_PIECE) return null
+        val gameId = CtGameCatalog.GAME_IDS[card.game] ?: return null
         return runCatching {
-            val gameId = CtGameCatalog.GAME_IDS[Game.ONE_PIECE] ?: return@runCatching null
             val expansions = loadExpansions().filter { it.gameId == gameId }
             CtBlueprintMatch.uniqueId(
                 setCode = card.setCode,
@@ -67,7 +74,7 @@ class CardTraderPrices(
             )
         }.onFailure {
             if (it is CancellationException) throw it
-            com.scantrader.app.scan.ScanDebug.w("One Piece blueprint lookup failed", it)
+            com.scantrader.app.scan.ScanDebug.w("CardTrader blueprint lookup failed", it)
         }.getOrNull()
     }
 
@@ -93,6 +100,7 @@ class CardTraderPrices(
     /**
      * Asks CardTrader for that language. Foil is sent only when the game has a foil
      * property; otherwise `foil=false` comes back empty and the price disappears.
+     * All conditions come back in one answer, so the condition rule sees Near Mint too.
      */
     private suspend fun quoteListings(
         blueprintId: Int,
@@ -103,20 +111,22 @@ class CardTraderPrices(
         failure: String,
     ): PriceQuote? = runCatching {
         val lang = language.cardTraderLang()
-        val conditionName = if (condition == CardCondition.DAMAGED) "Poor" else condition.csvValue
-        val forLanguage = ListingAverage.best(
+        val caps = conditionCaps().normalized()
+        val forLanguage = ListingAverage.bestForCondition(
             listings = loadRows(blueprintId, game, lang, foil).map { it.toListing() },
             language = lang,
-            condition = conditionName,
+            condition = condition,
             foil = foil,
+            caps = caps,
         )
         if (forLanguage != null) return@runCatching forLanguage
-        // No copy in that language: the base price is the cheapest listing of the card.
-        ListingAverage.best(
+        // No copy in that language: the base price comes from every language.
+        ListingAverage.bestForCondition(
             listings = loadRows(blueprintId, game, null, foil).map { it.toListing() },
             language = null,
-            condition = conditionName,
+            condition = condition,
             foil = foil,
+            caps = caps,
         )
     }.onFailure { if (it is CancellationException) throw it; com.scantrader.app.scan.ScanDebug.w(failure, it) }.getOrNull()
 
