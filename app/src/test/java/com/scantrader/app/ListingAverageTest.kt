@@ -50,7 +50,7 @@ class ListingAverageTest {
     }
 
     @Test
-    fun basePriceIsTheCheapestWhenThatLanguageHasNoCopy() = runBlocking {
+    fun basePriceComesFromEveryLanguageWhenThatLanguageHasNoCopy() = runBlocking {
         val api = object : CardTraderApi {
             override suspend fun expansions(): List<CtExpansion> = emptyList()
             override suspend fun blueprints(expansionId: Int): List<CtBlueprint> = emptyList()
@@ -74,7 +74,8 @@ class ListingAverageTest {
             ctBlueprintId = 1,
         )
         val prices = CardTraderPrices(api) { "token" }
-        assertEquals("0.11", prices.quote(card, CardLanguage.ITALIAN, CardCondition.NEAR_MINT, false)?.amount)
+        // Median of 0.11, 0.13 and the €10,000 listing: the odd listing does not set it.
+        assertEquals("0.13", prices.quote(card, CardLanguage.ITALIAN, CardCondition.NEAR_MINT, false)?.amount)
         assertEquals("0.13", prices.quote(card, CardLanguage.FRENCH, CardCondition.NEAR_MINT, false)?.amount)
         assertEquals("0.11", prices.quote(card, CardLanguage.ENGLISH, CardCondition.NEAR_MINT, false)?.amount)
     }

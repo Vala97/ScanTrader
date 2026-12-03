@@ -102,6 +102,35 @@ class SettingsViewModel(private val app: ScanTraderApp) : ViewModel() {
 
     fun openAppUpdateSettings() = app.appUpdates.openPermissionSettings()
 
+    val conditionCaps: StateFlow<com.scantrader.app.data.catalog.ConditionCaps> =
+        app.prefs.conditionCaps.stateIn(
+            viewModelScope,
+            SharingStarted.WhileSubscribed(5_000),
+            com.scantrader.app.data.catalog.ConditionCaps.DEFAULT,
+        )
+
+    /** Saved normalized, so a worse condition never exceeds a better one. */
+    fun setConditionCaps(caps: com.scantrader.app.data.catalog.ConditionCaps) {
+        viewModelScope.launch { app.prefs.setConditionCaps(caps) }
+    }
+
+    fun resetConditionCaps() {
+        viewModelScope.launch { app.prefs.resetConditionCaps() }
+    }
+
+    val priceSources: StateFlow<Map<Game, com.scantrader.app.data.catalog.PriceSource>> =
+        app.prefs.priceSources.stateIn(
+            viewModelScope,
+            SharingStarted.WhileSubscribed(5_000),
+            com.scantrader.app.data.catalog.PriceSource.GAMES.associateWith {
+                com.scantrader.app.data.catalog.PriceSource.parse(it, null)
+            },
+        )
+
+    fun setPriceSource(game: Game, source: com.scantrader.app.data.catalog.PriceSource) {
+        viewModelScope.launch { app.prefs.setPriceSource(game, source) }
+    }
+
     val hasCardTraderToken = MutableStateFlow(app.secrets.hasCardTraderToken())
 
     fun saveCardTraderToken(token: String) {

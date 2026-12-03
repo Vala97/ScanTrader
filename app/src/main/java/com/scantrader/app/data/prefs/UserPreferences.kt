@@ -8,8 +8,11 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.scantrader.app.data.catalog.ConditionCaps
+import com.scantrader.app.data.catalog.PriceSource
 import com.scantrader.app.data.model.CardCondition
 import com.scantrader.app.data.model.CardLanguage
+import com.scantrader.app.data.model.Game
 import com.scantrader.app.ui.collection.CollectionBrowseState
 import com.scantrader.app.ui.collection.decodeCollectionBrowse
 import com.scantrader.app.ui.collection.encodeCollectionBrowse
@@ -46,6 +49,53 @@ class UserPreferences(private val context: Context) {
             lastCardBarCollapsed = prefs[LAST_CARD_BAR_COLLAPSED] ?: false,
         )
     }
+
+    /** Share of the Near Mint price each worse condition may show (CardTrader). */
+    val conditionCaps: Flow<ConditionCaps> = context.dataStore.data.map { prefs ->
+        ConditionCaps(
+            slightlyPlayed = prefs[CAP_SP] ?: ConditionCaps.DEFAULT_SP,
+            moderatelyPlayed = prefs[CAP_MP] ?: ConditionCaps.DEFAULT_MP,
+            heavilyPlayed = prefs[CAP_HP] ?: ConditionCaps.DEFAULT_HP,
+            poor = prefs[CAP_POOR] ?: ConditionCaps.DEFAULT_POOR,
+        ).normalized()
+    }
+
+    suspend fun currentConditionCaps(): ConditionCaps = conditionCaps.first()
+
+    suspend fun setConditionCaps(caps: ConditionCaps) {
+        val safe = caps.normalized()
+        context.dataStore.edit { prefs ->
+            prefs[CAP_SP] = safe.slightlyPlayed
+            prefs[CAP_MP] = safe.moderatelyPlayed
+            prefs[CAP_HP] = safe.heavilyPlayed
+            prefs[CAP_POOR] = safe.poor
+        }
+    }
+
+    /** Back to 80 / 65 / 50 / 35. */
+    suspend fun resetConditionCaps() {
+        context.dataStore.edit { prefs ->
+            prefs.remove(CAP_SP)
+            prefs.remove(CAP_MP)
+            prefs.remove(CAP_HP)
+            prefs.remove(CAP_POOR)
+        }
+    }
+
+    /** «Fonte prezzo» per game. A missing key is the game's default (Automatico for Magic). */
+    val priceSources: Flow<Map<Game, PriceSource>> = context.dataStore.data.map { prefs ->
+        PriceSource.GAMES.associateWith { game -> PriceSource.parse(game, prefs[priceSourceKey(game)]) }
+    }
+
+    suspend fun priceSource(game: Game): PriceSource =
+        PriceSource.parse(game, context.dataStore.data.first()[priceSourceKey(game)])
+
+    suspend fun setPriceSource(game: Game, source: PriceSource) {
+        if (source !in PriceSource.optionsFor(game)) return
+        context.dataStore.edit { it[priceSourceKey(game)] = source.name }
+    }
+
+    private fun priceSourceKey(game: Game) = stringPreferencesKey("price_source_${game.csvLabel}")
 
     suspend fun setLanguage(language: CardLanguage) {
         context.dataStore.edit { it[LANGUAGE] = language.name }
@@ -215,6 +265,10 @@ class UserPreferences(private val context: Context) {
         val POKEMON_CATALOG_REMOTE = stringPreferencesKey("pokemon_catalog_remote_version")
         val EXPANSIONS_SYNCED_AT = longPreferencesKey("ct_expansions_synced_at")
         val PENDING_APP_UPDATE = stringPreferencesKey("app_update_pending")
+        val CAP_SP = intPreferencesKey("condition_cap_slightly_played")
+        val CAP_MP = intPreferencesKey("condition_cap_moderately_played")
+        val CAP_HP = intPreferencesKey("condition_cap_heavily_played")
+        val CAP_POOR = intPreferencesKey("condition_cap_poor")
     }
 }
 

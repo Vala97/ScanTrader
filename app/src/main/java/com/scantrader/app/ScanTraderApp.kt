@@ -151,6 +151,7 @@ class ScanTraderApp : Application(), ImageLoaderFactory {
         cardTraderPrices = CardTraderPrices(
             api = cardTraderApi,
             expansionResolver = expansionResolver,
+            conditionCaps = { prefs.currentConditionCaps() },
             token = { secrets.getCardTraderToken() },
         )
         // Riftbound: catalogo da CardTrader (serve il token), salvato sul telefono
