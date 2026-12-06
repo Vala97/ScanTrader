@@ -22,6 +22,7 @@ object CardPrice {
     /**
      * Short label of what the stamped automatic EUR refers to
      * (marketplace, finish, and for CardTrader also condition + language).
+ * CardTrader is an estimate: median of the cheapest listings after the condition rule.
      */
     fun automaticReference(card: CardEntryEntity): String? {
         val amount = automaticRaw(card) ?: return null
@@ -32,7 +33,7 @@ object CardPrice {
                 val condition = card.condition.trim().ifEmpty { "Near Mint" }
                 val lang = CardLanguage.abbrOf(card.language).ifEmpty { null }
                 buildString {
-                    append("minimo CardTrader · ")
+                    append("stima CardTrader · ")
                     append(condition)
                     if (lang != null) append(" · ").append(lang)
                     append(finish)
