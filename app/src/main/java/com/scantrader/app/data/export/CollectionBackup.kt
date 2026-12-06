@@ -29,6 +29,8 @@ data class CollectionBackup(
         const val INVALID_COLLECTION = "Una collezione del backup non è valida."
         const val INVALID_CARD = "Una carta del backup non è valida."
         const val IMPORT_FAILED = "Importazione non riuscita."
+        const val SHARE_FILE =
+            "Questo file è la collezione condivisa da un amico: importala dalla scheda Amici, non dal backup."
 
         private val gson: Gson = GsonBuilder().serializeNulls().create()
         private val backupType: java.lang.reflect.Type =
@@ -89,6 +91,8 @@ data class CollectionBackup(
 
         private fun validateElement(element: JsonElement) {
             if (!element.isJsonObject) throw IllegalArgumentException(INVALID_JSON)
+            // A friend's share file must never become a personal collection.
+            if (FriendShare.isShareElement(element)) throw IllegalArgumentException(SHARE_FILE)
             val obj = element.asJsonObject
             val versionEl = obj.get("version") ?: throw IllegalArgumentException(MISSING_VERSION)
             val version = try {

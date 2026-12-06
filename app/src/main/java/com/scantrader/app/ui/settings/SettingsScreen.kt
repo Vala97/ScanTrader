@@ -79,6 +79,7 @@ fun SettingsScreen(
     val lensOptions by viewModel.lensOptions.collectAsStateWithLifecycle()
     val appUpdate by viewModel.appUpdate.collectAsStateWithLifecycle()
     val backupMessage by viewModel.backupMessage.collectAsStateWithLifecycle()
+    val sharerName by viewModel.sharerName.collectAsStateWithLifecycle()
     val pendingBackup by viewModel.pendingBackup.collectAsStateWithLifecycle()
     val backupBusy by viewModel.backupBusy.collectAsStateWithLifecycle()
     val context = LocalContext.current
@@ -391,10 +392,18 @@ fun SettingsScreen(
                 }
             }
 
+            SettingsSection(title = "Condivisione con gli amici") {
+                SharerNameField(
+                    saved = sharerName,
+                    onSave = viewModel::setSharerName,
+                )
+            }
+
             SettingsSection(title = "Backup collezioni") {
                 Text(
                     "Salva o ripristina le collezioni sul telefono in un file JSON ScanTrader. " +
-                        "Il CSV dalla collezione resta per Caricare su CardTrader.",
+                        "Il CSV dalla collezione resta per Caricare su CardTrader. " +
+                        "Le collezioni degli amici non entrano nel backup e non vengono toccate.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -442,7 +451,7 @@ fun SettingsScreen(
                 Text(
                     "Il file ha ${backup.collections.size} collezioni ($cards carte).\n\n" +
                         "Aggiungi: crea collezioni nuove (nomi già presenti diventano «… (import)»).\n" +
-                        "Sostituisci: cancella le collezioni locali attuali e importa le nuove.",
+                        "Sostituisci: cancella le tue collezioni attuali e importa le nuove (quelle degli amici restano).",
                 )
             },
             confirmButton = {
@@ -660,4 +669,24 @@ private fun neuralStatusLabel(state: NeuralPackState): String = when (state) {
     is NeuralPackState.Downloading -> "${state.label} (${(state.progress * 100).toInt()}%)"
     is NeuralPackState.Ready -> "Pronto · ${state.cardCount} carte"
     is NeuralPackState.Error -> "Errore: ${state.message}"
+}
+
+@Composable
+private fun SharerNameField(saved: String, onSave: (String) -> Unit) {
+    var draft by androidx.compose.runtime.remember(saved) { androidx.compose.runtime.mutableStateOf(saved) }
+    Text(
+        "Il nome che vedono gli amici quando ricevono una tua collezione.",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    OutlinedTextField(
+        value = draft,
+        onValueChange = { draft = it.take(com.scantrader.app.data.prefs.SharerProfile.MAX_NAME) },
+        label = { Text("Il tuo nome") },
+        singleLine = true,
+    )
+    val clean = com.scantrader.app.data.prefs.SharerProfile.cleanName(draft)
+    TextButton(onClick = { onSave(clean) }, enabled = clean.isNotEmpty() && clean != saved) {
+        Text("Salva nome")
+    }
 }

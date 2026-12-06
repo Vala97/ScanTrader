@@ -51,6 +51,7 @@ class CardRepository(private val db: AppDatabase) {
     fun collection(id: Long) = db.collections().observeCollection(id)
     fun cards(collectionId: Long) = db.cards().observeByCollection(collectionId)
 
+    /** «Inventario» when there is no personal collection (friends do not count). */
     suspend fun ensureDefaultCollection() {
         if (db.collections().count() == 0) {
             db.collections().insert(CollectionEntity(name = "Inventario"))
@@ -101,7 +102,11 @@ class CardRepository(private val db: AppDatabase) {
         if (destinationId == null && createdName.isNullOrEmpty()) {
             return MoveCardsResult(MoveCardsKind.EmptyName)
         }
-        if (destinationId != null && db.collections().getAll().none { it.id == destinationId }) {
+        // A friend's collection is read-only: never a source or a destination.
+        if (db.collections().byId(sourceId)?.isFriend == true) {
+            return MoveCardsResult(MoveCardsKind.NothingToMove)
+        }
+        if (destinationId != null && db.collections().getPersonal().none { it.id == destinationId }) {
             return MoveCardsResult(MoveCardsKind.MissingDestination)
         }
         val sent = mutableListOf<CollectionMove.SentMove>()
@@ -153,6 +158,8 @@ class CardRepository(private val db: AppDatabase) {
         condition: CardCondition,
         foil: Boolean,
     ): Long? {
+        // Friends' collections are read-only snapshots.
+        if (db.collections().byId(collectionId)?.isFriend == true) return null
         val stored = card.withoutPokemonFoil()
         val incoming = CardEntryEntity(
             collectionId = collectionId,
@@ -379,9 +386,12 @@ class CardRepository(private val db: AppDatabase) {
         return DeleteCardsResult(rows, copies)
     }
 
-    /** Full ScanTrader backup of user collections (exclude mirror / other ids). */
+    /**
+     * Full ScanTrader backup of user collections (exclude mirror / other ids).
+     * Friends' collections are never in a backup: they come from their share file.
+     */
     suspend fun exportBackup(excludeCollectionIds: Set<Long> = emptySet()): CollectionBackup {
-        val collections = db.collections().getAll().filter { it.id !in excludeCollectionIds }
+        val collections = db.collections().getPersonal().filter { it.id !in excludeCollectionIds }
         val cardsByCollection = collections.associate { collection ->
             collection.id to db.cards().listByCollection(collection.id)
         }
@@ -390,7 +400,8 @@ class CardRepository(private val db: AppDatabase) {
 
     /**
      * Restores a backup. [Add] creates new collections beside the current ones.
-     * [Replace] deletes every collection except [excludeFromReplaceIds], then inserts.
+     * [Replace] deletes every personal collection except [excludeFromReplaceIds], then inserts.
+     * Friends' collections are never touched.
      * Cards that share a stock key are merged (quantities summed) before insert,
      * including a row already present in the target collection.
      */
@@ -401,7 +412,7 @@ class CardRepository(private val db: AppDatabase) {
     ): CollectionImportResult = try {
         db.withTransaction {
             if (mode == CollectionImportMode.Replace) {
-                for (collection in db.collections().getAll()) {
+                for (collection in db.collections().getPersonal()) {
                     if (collection.id !in excludeFromReplaceIds) {
                         db.collections().deleteById(collection.id)
                     }
@@ -409,7 +420,7 @@ class CardRepository(private val db: AppDatabase) {
             }
             var collectionCount = 0
             var cardCount = 0
-            val taken = db.collections().getAll().map { it.name }.toMutableSet()
+            val taken = db.collections().getPersonal().map { it.name }.toMutableSet()
             for (item in backup.collections) {
                 // Always uniquify against leftovers (e.g. Cardtrader mirror after Replace).
                 val name = CollectionBackup.uniqueImportName(
