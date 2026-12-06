@@ -22,6 +22,7 @@ import com.scantrader.app.ui.collection.collectionLanguageChoices
 import com.scantrader.app.ui.collection.collectionSearchDelay
 import com.scantrader.app.ui.collection.collectionSetChoices
 import com.scantrader.app.ui.onboarding.Onboarding
+import com.scantrader.app.data.catalog.CatalogFailures
 import com.scantrader.app.data.catalog.CatalogQueryDebounce
 import com.scantrader.app.data.model.IdentifiedCard
 import com.scantrader.app.data.model.ParsedCardText
@@ -1783,7 +1784,7 @@ class ScanViewModel(private val app: ScanTraderApp) : ViewModel() {
                     if (!queryCatalog) {
                         emptyList()
                     } else {
-                        app.catalog.identify(game.value, matched)
+                        app.catalog.identify(game.value, matched, retryOnBusy = !autoMode)
                     }
                 } catch (busy: ScryfallBusyException) {
                     galleryJob.cancel()
@@ -2157,6 +2158,11 @@ class ScanViewModel(private val app: ScanTraderApp) : ViewModel() {
                 app.scanSession.errorMessage = app.riftbound.lastError
             } else if (candidates.isEmpty() && app.ctGames[game.value]?.lastError != null) {
                 app.scanSession.errorMessage = app.ctGames[game.value]?.lastError
+            } else if (candidates.isEmpty() && game.value == Game.MTG &&
+                app.catalog.lastFailure?.transient == true
+            ) {
+                // timeout / busy / network: retrying helps, rechecking the number does not
+                app.scanSession.errorMessage = CatalogFailures.UNAVAILABLE_MESSAGE
             } else if (candidates.isEmpty()) {
                 app.scanSession.errorMessage = notFoundMessage()
             } else {
@@ -2498,6 +2504,9 @@ class ConfirmViewModel(private val app: ScanTraderApp) : ViewModel() {
      */
     val printings = MutableStateFlow<List<IdentifiedCard>>(emptyList())
     val searching = MutableStateFlow(false)
+
+    /** Set when the manual search failed because Scryfall did not answer, not because nothing matched. */
+    val searchError = MutableStateFlow<String?>(null)
     val saving = MutableStateFlow(false)
     private var printingsJob: Job? = null
     private var priceJob: Job? = null
@@ -2557,6 +2566,7 @@ class ConfirmViewModel(private val app: ScanTraderApp) : ViewModel() {
     fun search(query: String) {
         viewModelScope.launch {
             searching.value = true
+            searchError.value = null
             try {
                 if (app.scanSession.game == Game.MTG) {
                     printingsJob?.cancel()
@@ -2580,6 +2590,9 @@ class ConfirmViewModel(private val app: ScanTraderApp) : ViewModel() {
                 app.scanSession.candidates = fused
             } catch (t: Throwable) {
                 if (t is CancellationException) throw t
+                if (CatalogFailures.classify(t).transient) {
+                    searchError.value = CatalogFailures.UNAVAILABLE_MESSAGE
+                }
                 if (app.scanSession.game == Game.MTG) {
                     printings.value = candidates.value
                 } else {

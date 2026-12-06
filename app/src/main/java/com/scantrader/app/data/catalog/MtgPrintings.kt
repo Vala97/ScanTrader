@@ -110,14 +110,23 @@ object MtgPrintings {
             val filtered = applyCollectorOrFallback(exact, query.collectorNumber)
             return arrange(filtered, current.takeIf { it != null && sameOracle(it, query.name, exact) })
         }
+        // 404 is "no such card"; a timeout, a dropped connection or a 429 is not,
+        // and reaches the screen as "Scryfall non risponde".
         val fuzzy = try {
             scryfall.namedFuzzy(query.name)
         } catch (c: CancellationException) {
             throw c
-        } catch (_: Throwable) {
-            null
+        } catch (t: Throwable) {
+            if (CatalogFailures.isMiss(t)) null else throw CatalogFailures.asUnavailable(t)
         } ?: return emptyList()
-        val resolved = fetchExact(scryfall, fuzzy.name)
+        // The fuzzy card is already a good answer: keep it if the print list cannot load.
+        val resolved = try {
+            fetchExact(scryfall, fuzzy.name)
+        } catch (c: CancellationException) {
+            throw c
+        } catch (t: Throwable) {
+            if (CatalogFailures.isUnavailable(t)) emptyList() else throw t
+        }
         if (resolved.isEmpty()) {
             return arrange(listOf(fuzzy.toIdentifiedCard()), current = null)
         }
@@ -131,8 +140,8 @@ object MtgPrintings {
             scryfall.searchAllPages(exactQuery(safe), maxPages = MAX_PAGES)
         } catch (c: CancellationException) {
             throw c
-        } catch (_: Throwable) {
-            emptyList()
+        } catch (t: Throwable) {
+            if (CatalogFailures.isMiss(t)) emptyList() else throw CatalogFailures.asUnavailable(t)
         }
         return cards.map { it.toIdentifiedCard() }
     }

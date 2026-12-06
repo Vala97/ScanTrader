@@ -5,6 +5,12 @@ Il formato segue [Keep a Changelog](https://keepachangelog.com/it-IT/1.1.0/).
 
 ## [Non rilasciato]
 
+### Corretto
+- Magic: se Scryfall non risponde (rete lenta, connessione assente, troppe richieste) la scansione e «Cerca nel catalogo» mostrano «Scryfall non risponde, riprova» invece di «Carta non trovata» / «Nessun candidato». Prima un errore di rete era indistinguibile da una carta inesistente.
+- Magic: dopo il blocco temporaneo di Scryfall (HTTP 429) la scansione manuale e la ricerca per nome aspettano la fine dell'attesa e riprovano da sole (al massimo due volte). La scansione automatica già riprovava al fotogramma successivo.
+- Magic: se il set non viene letto e la prima richiesta online supera i 4 secondi, la scansione fa un secondo tentativo con più tempo (7 secondi) prima di rinunciare.
+- Il log `ScanTrader` (anche nelle build release) scrive una riga `catalog: no result game=… reason=timeout|busy|network|http|404|empty` quando una ricerca nel catalogo non trova niente.
+
 ## [0.7] - 2026-12-01
 
 ### Aggiunto

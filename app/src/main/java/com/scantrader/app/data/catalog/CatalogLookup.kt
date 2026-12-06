@@ -3,6 +3,7 @@ package com.scantrader.app.data.catalog
 import com.scantrader.app.data.model.Game
 import com.scantrader.app.data.model.IdentifiedCard
 import com.scantrader.app.data.model.ParsedCardText
+import com.scantrader.app.network.scryfall.CooldownRetry
 import com.scantrader.app.network.scryfall.ScryfallBusyException
 import com.scantrader.app.network.scryfall.ScryfallCard
 import com.scantrader.app.network.scryfall.ScryfallClient
@@ -32,16 +33,61 @@ class CatalogLookup(
     private val networkTimeoutMs: Long = CatalogNetwork.TIMEOUT_MS,
     private val exactTimeoutMs: Long = CatalogNetwork.EXACT_TIMEOUT_MS,
 ) {
-    suspend fun identify(game: Game, parsed: ParsedCardText, manualQuery: String? = null): List<IdentifiedCard> {
+    /** Why the last [identify] came back empty, or null when it found something. Read by the scan screen. */
+    @Volatile
+    var lastFailure: CatalogFailureReason? = null
+        private set
+
+    /**
+     * @param retryOnBusy Magic only: after a Scryfall 429 wait out the cooldown and try again
+     * (twice at most) instead of throwing at once. Auto-scan leaves this off: it already holds
+     * and retries on the next frame.
+     */
+    suspend fun identify(
+        game: Game,
+        parsed: ParsedCardText,
+        manualQuery: String? = null,
+        retryOnBusy: Boolean = false,
+    ): List<IdentifiedCard> {
+        lastFailure = null
         val queryName = manualQuery?.trim()?.takeIf { it.isNotBlank() } ?: parsed.nameGuess
-        return when (game) {
-            Game.MTG -> lookupMtg(parsed, queryName)
-            Game.POKEMON -> lookupPokemon(parsed, queryName)
-            Game.RIFTBOUND -> riftbound?.identify(parsed, manualQuery).orEmpty()
-            Game.ONE_PIECE, Game.DRAGON_BALL, Game.YUGIOH, Game.UNION_ARENA -> ctGames[game]?.identify(parsed, manualQuery).orEmpty()
-            Game.OTHER -> emptyList() // solo inventario
-        }.distinctBy { it.scryfallId ?: "${it.imageUrl}-${it.setCode}-${it.collectorNumber}-${it.name}" }
+        val raw = try {
+            when (game) {
+                Game.MTG ->
+                    if (retryOnBusy) {
+                        CooldownRetry.run(remainingMs = scryfall::cooldownRemainingMs) { lookupMtg(parsed, queryName) }
+                    } else {
+                        lookupMtg(parsed, queryName)
+                    }
+                Game.POKEMON -> lookupPokemon(parsed, queryName)
+                Game.RIFTBOUND -> riftbound?.identify(parsed, manualQuery).orEmpty()
+                Game.ONE_PIECE, Game.DRAGON_BALL, Game.YUGIOH, Game.UNION_ARENA -> ctGames[game]?.identify(parsed, manualQuery).orEmpty()
+                Game.OTHER -> emptyList() // solo inventario
+            }
+        } catch (c: CancellationException) {
+            throw c
+        } catch (t: Throwable) {
+            noteFailure(game, CatalogFailures.classify(t), parsed, queryName)
+            throw t
+        }
+        val hits = raw.distinctBy { it.scryfallId ?: "${it.imageUrl}-${it.setCode}-${it.collectorNumber}-${it.name}" }
             .take(12)
+        if (hits.isEmpty() && game != Game.OTHER) {
+            noteFailure(game, lastFailure ?: CatalogFailureReason.EMPTY, parsed, queryName)
+        }
+        return hits
+    }
+
+    /** Remembers the reason and writes the always-on `ScanTrader` decision line. */
+    private fun noteFailure(game: Game, reason: CatalogFailureReason, parsed: ParsedCardText, name: String?) {
+        lastFailure = reason
+        com.scantrader.app.scan.ScanDebug.decision(
+            CatalogFailures.logLine(
+                game = game.name,
+                reason = reason,
+                detail = "name=\"${name.orEmpty().take(40)}\" cn=${parsed.collectorNumber ?: "-"} set=${parsed.setCode ?: "-"}",
+            ),
+        )
     }
 
     /**
@@ -58,7 +104,9 @@ class CatalogLookup(
     suspend fun searchMtgPrintings(
         userQuery: String,
         current: IdentifiedCard? = null,
-    ): List<IdentifiedCard> = MtgPrintings.searchUserQuery(scryfall, userQuery, current)
+    ): List<IdentifiedCard> = CooldownRetry.run(remainingMs = scryfall::cooldownRemainingMs) {
+        MtgPrintings.searchUserQuery(scryfall, userQuery, current)
+    }
 
     private suspend fun lookupMtg(parsed: ParsedCardText, name: String?): List<IdentifiedCard> {
         val rawSets = OcrParser.setCodeCandidates(parsed.setCode)
@@ -78,7 +126,10 @@ class CatalogLookup(
         }
         if (hits == null) {
             val exactSets = exactSetCandidates(rawSets)
+            var timedOut = true
+            var exactTried = false
             if (!number.isNullOrBlank() && exactSets.isNotEmpty()) {
+                exactTried = true
                 com.scantrader.app.scan.ScanDebug.d(
                     "catalog timeout ${networkTimeoutMs}ms, exact set+cn",
                 )
@@ -96,15 +147,31 @@ class CatalogLookup(
                     com.scantrader.app.scan.ScanDebug.d(
                         "catalog exact timeout ${exactTimeoutMs}ms, using local",
                     )
+                } else {
+                    timedOut = false
                 }
             } else {
                 com.scantrader.app.scan.ScanDebug.d(
                     "catalog timeout ${networkTimeoutMs}ms, using local",
                 )
             }
-            return resolveMtgLocal(parsed, name, setCandidates, number, nameAttempts, useIdFallback = true)
+            resolveMtgLocal(parsed, name, setCandidates, number, nameAttempts, useIdFallback = true)
                 ?.also { rememberSets(Game.MTG, it) }
-                .orEmpty()
+                ?.let { return it }
+            if (!exactTried) {
+                // No set+number exact path (set not read, or not a known code): the local cache cannot
+                // answer either. One more online pass with the longer budget before giving up.
+                com.scantrader.app.scan.ScanDebug.d("catalog second pass ${exactTimeoutMs}ms")
+                val second = CatalogNetwork.awaitOrNull(exactTimeoutMs) {
+                    lookupMtgOnline(parsed, name, setCandidates, number, nameAttempts)
+                }
+                if (second != null) {
+                    rememberSets(Game.MTG, second)
+                    return second
+                }
+            }
+            if (timedOut) lastFailure = CatalogFailureReason.TIMEOUT
+            return emptyList()
         }
         rememberSets(Game.MTG, hits)
         return hits
