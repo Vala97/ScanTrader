@@ -4,6 +4,7 @@ import android.app.Application
 import android.database.sqlite.SQLiteDatabase
 import com.scantrader.app.data.db.AppDatabase
 import java.io.File
+import kotlinx.coroutines.flow.first
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -46,9 +47,10 @@ class AppDatabaseBuilderTest {
         assertFalse(versions.contains(5))
         assertFalse(versions.contains(6))
         assertFalse(versions.contains(7))
+        assertFalse(versions.contains(8))
         val db = AppDatabase.create(context)
         try {
-            assertEquals(7, db.openHelper.writableDatabase.version)
+            assertEquals(8, db.openHelper.writableDatabase.version)
         } finally {
             db.close()
         }
@@ -60,7 +62,7 @@ class AppDatabaseBuilderTest {
         val db = AppDatabase.create(context)
         try {
             val sqlite = db.openHelper.writableDatabase
-            assertEquals(7, sqlite.version)
+            assertEquals(8, sqlite.version)
             sqlite.query("SELECT COUNT(*) FROM ct_expansions").use { cursor ->
                 cursor.moveToFirst()
                 assertEquals(0, cursor.getInt(0))
@@ -103,7 +105,7 @@ class AppDatabaseBuilderTest {
         val db = AppDatabase.create(context)
         try {
             val sqlite = db.openHelper.writableDatabase
-            assertEquals(7, sqlite.version)
+            assertEquals(8, sqlite.version)
             sqlite.query("SELECT COUNT(*) FROM ct_expansions").use { cursor ->
                 cursor.moveToFirst()
                 assertEquals(0, cursor.getInt(0))
@@ -126,6 +128,54 @@ class AppDatabaseBuilderTest {
                 assertEquals("2.00", cursor.getString(1))
                 assertEquals("8.00", cursor.getString(2))
                 assertTrue(cursor.isNull(3))
+            }
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test
+    fun versionSevenFileBecomesPersonalAndGetsFriendTables() {
+        val file = context.getDatabasePath("scantrader.db")
+        plantVersionFive(file)
+        SQLiteDatabase.openDatabase(file.path, null, SQLiteDatabase.OPEN_READWRITE).use {
+            it.execSQL("ALTER TABLE card_entries ADD COLUMN manualPriceEur TEXT")
+            it.execSQL(
+                "CREATE TABLE IF NOT EXISTS ct_expansions (id INTEGER NOT NULL PRIMARY KEY, " +
+                    "gameId INTEGER NOT NULL, code TEXT NOT NULL, name TEXT NOT NULL)",
+            )
+            it.execSQL(
+                "CREATE UNIQUE INDEX IF NOT EXISTS index_ct_expansions_gameId_code ON ct_expansions (gameId, code)",
+            )
+            it.execSQL("UPDATE card_entries SET manualPriceEur = '3.00' WHERE id = 1")
+            it.execSQL("INSERT INTO collections (id, name, createdAt) VALUES (2, 'Binder', 2)")
+            it.version = 7
+        }
+        val db = AppDatabase.create(context)
+        try {
+            val sqlite = db.openHelper.writableDatabase
+            assertEquals(8, sqlite.version)
+            sqlite.query(
+                "SELECT name, kind, sharerId, sharerName, importedAt FROM collections ORDER BY id",
+            ).use { cursor ->
+                assertEquals(2, cursor.count)
+                while (cursor.moveToNext()) {
+                    for (column in 1..4) assertTrue(cursor.isNull(column))
+                }
+            }
+            sqlite.query("SELECT manualPriceEur FROM card_entries WHERE id = 1").use { cursor ->
+                cursor.moveToFirst()
+                assertEquals("3.00", cursor.getString(0))
+            }
+            sqlite.query("SELECT COUNT(*) FROM friend_interests").use { cursor ->
+                cursor.moveToFirst()
+                assertEquals(0, cursor.getInt(0))
+            }
+            kotlinx.coroutines.runBlocking {
+                assertEquals(2, db.collections().getPersonal().size)
+                assertEquals(2, db.collections().count())
+                assertEquals(2, db.cards().observePersonalCards().first().size)
+                assertTrue(db.cards().observeFriendCards().first().isEmpty())
             }
         } finally {
             db.close()
