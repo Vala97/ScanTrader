@@ -5,6 +5,8 @@ Il formato segue [Keep a Changelog](https://keepachangelog.com/it-IT/1.1.0/).
 
 ## [Non rilasciato]
 
+## [0.8] - 2026-12-07
+
 ### Aggiunto
 - Collezioni degli amici: la Home ha le schede «Personale» e «Amici». Da «Amici» → «Condividi» scegli quali collezioni mandare (mai la collezione Cardtrader né quelle degli amici); il file JSON parte dal menu di condivisione di Android. Con «Importa», o aprendo il file ricevuto, un'anteprima mostra chi l'ha condiviso, la data e quante copie contiene. Una nuova collezione dello stesso amico sostituisce quella vecchia; eliminare un amico chiede conferma.
 - Le collezioni degli amici sono in sola lettura: niente modifica, spostamento, scansione, CSV, tracker o aggiornamento prezzi. I prezzi restano quelli del giorno della condivisione e non entrano nei tuoi totali; il prezzo manuale non viene mai condiviso.
