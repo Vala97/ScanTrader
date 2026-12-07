@@ -451,7 +451,8 @@ class CollectionViewModel(
                     load = { code, id -> app.tcgdexLive.freshCard(code, id) },
                 )
             },
-            onePieceBlueprint = { card -> app.cardTraderPrices.onePieceBlueprintId(card) },
+            ctGameBlueprint = { card -> app.cardTraderPrices.ctGameBlueprintId(card) },
+            mtgSource = app.prefs.priceSource(Game.MTG),
         )
     }
 
@@ -2759,9 +2760,10 @@ class ConfirmViewModel(private val app: ScanTraderApp) : ViewModel() {
     }
 
     /**
-     * Pokémon keeps its Cardmarket EUR. Magic uses the cheapest CardTrader listing
-     * for the chosen language when a token is saved; otherwise Scryfall EUR
-     * (exact printing, then English same set/number, then cheapest recent print).
+     * Pokémon keeps its Cardmarket EUR. Magic follows «Fonte prezzo»: the CardTrader
+     * estimate for the chosen language and condition when a token is saved, and
+     * Scryfall EUR (exact printing, then English same set/number, then cheapest
+     * recent print) as the other source or fallback.
      */
     suspend fun proposePrice(
         card: IdentifiedCard,
@@ -2779,6 +2781,7 @@ class ConfirmViewModel(private val app: ScanTraderApp) : ViewModel() {
         englishScryfallId = { set, number ->
             runCatching { app.scryfall.cardBySetAndNumber(set, number).id }.getOrNull()
         },
+        mtgSource = if (card.game == Game.MTG) app.prefs.priceSource(Game.MTG) else com.scantrader.app.data.catalog.PriceSource.AUTO,
     )
 
     fun setCondition(condition: CardCondition) {

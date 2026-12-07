@@ -8,7 +8,8 @@ import kotlinx.coroutines.CancellationException
 
 /**
  * Live market EUR for one copy. Pokémon keeps its Cardmarket stamp.
- * Magic uses the cheapest CardTrader listing when a token is saved; otherwise Scryfall EUR.
+ * Magic follows [PriceSource]: Automatico and CardTrader use the CardTrader estimate
+ * when a token is saved, then Scryfall EUR; Scryfall uses Scryfall EUR, then CardTrader.
  */
 object MarketPrice {
     suspend fun propose(
@@ -20,6 +21,7 @@ object MarketPrice {
         cardTraderPrices: CardTraderPrices,
         scryfallEur: ScryfallEurPrices,
         englishScryfallId: suspend (setCode: String, collectorNumber: String) -> String?,
+        mtgSource: PriceSource = PriceSource.AUTO,
     ): IdentifiedCard {
         if (card.game == Game.RIFTBOUND || card.ctBlueprintId != null) {
             val market = runCatching {
@@ -32,7 +34,8 @@ object MarketPrice {
             }
         }
         if (card.game != Game.MTG) return card
-        if (hasCardTraderToken) {
+        suspend fun fromCardTrader(): IdentifiedCard? {
+            if (!hasCardTraderToken) return null
             val englishId = if (card.setCode.isNotBlank() && card.collectorNumber.isNotBlank()) {
                 runCatching { englishScryfallId(card.setCode, card.collectorNumber) }.getOrNullRethrowingCancel()
             } else {
@@ -46,16 +49,16 @@ object MarketPrice {
                     foil,
                     listOfNotNull(englishId),
                 )
-            }.getOrNullRethrowingCancel()
-            if (market != null) {
-                return ListingAverage.apply(card, market, foil)
-            }
+            }.getOrNullRethrowingCancel() ?: return null
+            return ListingAverage.apply(card, market, foil)
         }
-        val quote = runCatching { scryfallEur.quote(card, foil) }.getOrNullRethrowingCancel()
-        return if (quote == null) {
-            card
-        } else {
-            ListingAverage.apply(card, quote, foil)
+        suspend fun fromScryfall(): IdentifiedCard? {
+            val quote = runCatching { scryfallEur.quote(card, foil) }.getOrNullRethrowingCancel() ?: return null
+            return ListingAverage.apply(card, quote, foil)
+        }
+        return when (mtgSource) {
+            PriceSource.SCRYFALL -> fromScryfall() ?: fromCardTrader() ?: card
+            else -> fromCardTrader() ?: fromScryfall() ?: card
         }
     }
 
