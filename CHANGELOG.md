@@ -5,6 +5,11 @@ Il formato segue [Keep a Changelog](https://keepachangelog.com/it-IT/1.1.0/).
 
 ## [Non rilasciato]
 
+### Corretto
+- Scansione automatica: la stessa carta non viene più cercata più volte insieme. Se un fotogramma chiede una carta che il catalogo sta già cercando, aspetta quella ricerca e ne usa il risultato, invece di mettere in coda le stesse richieste a Scryfall (prima, con la rete lenta, se ne accavallavano quattro e scadevano tutte). Finita la ricerca, la richiesta successiva riparte normalmente.
+- Il tempo massimo della ricerca nel catalogo (4 secondi, 7 per il secondo tentativo) ora parte quando la richiesta a Scryfall parte davvero, non mentre aspetta in coda dietro un'altra richiesta. Una richiesta già partita che non risponde scade come prima; l'attesa in coda ha comunque un tetto di 15 secondi.
+- Il log `ScanTrader` (anche nelle build release) riporta, nella riga `catalog: no result …` e nella riga `decision …`, quanto è durata la ricerca (`ms=` / `catalogMs=`) e se ce n'era già una in corso (`inflight=none|other|same`).
+
 ## [0.8] - 2026-12-07
 
 ### Aggiunto
