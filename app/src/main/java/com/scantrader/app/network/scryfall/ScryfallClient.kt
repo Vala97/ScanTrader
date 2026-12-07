@@ -14,6 +14,8 @@ class ScryfallClient(
 
     fun coolingDown(): Boolean = gate.coolingDown()
 
+    fun cooldownRemainingMs(): Long = gate.cooldownRemainingMs()
+
     suspend fun cardBySetAndNumber(
         set: String,
         number: String,

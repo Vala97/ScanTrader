@@ -89,6 +89,7 @@ fun ConfirmScreen(
     val collections by viewModel.collections.collectAsStateWithLifecycle()
     val defaults by viewModel.defaults.collectAsStateWithLifecycle()
     val searching by viewModel.searching.collectAsStateWithLifecycle()
+    val searchError by viewModel.searchError.collectAsStateWithLifecycle()
     val saving by viewModel.saving.collectAsStateWithLifecycle()
     var query by remember { mutableStateOf(viewModel.parsed?.nameGuess.orEmpty()) }
     val selectedState = remember { mutableStateOf<IdentifiedCard?>(null) }
@@ -647,7 +648,10 @@ fun ConfirmScreen(
                 ) { Text(if (searching) "Ricerca…" else "Cerca nel catalogo") }
             }
             val displayed = if (printings.isNotEmpty()) printings else candidates
-            if (displayed.isEmpty()) {
+            searchError?.let { message ->
+                item { Text(message, color = MaterialTheme.colorScheme.error) }
+            }
+            if (displayed.isEmpty() && searchError == null) {
                 item { Text("Nessun candidato. Controlla il nome, il set o il numero collezionista.") }
             }
             items(displayed, key = { candidateKey(it) }) { card ->

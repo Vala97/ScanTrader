@@ -19,6 +19,9 @@ class ScryfallGate(
 
     fun coolingDown(): Boolean = now() < cooldownUntilMs
 
+    /** Milliseconds until the 429 cooldown ends; zero when there is none. */
+    fun cooldownRemainingMs(): Long = maxOf(cooldownUntilMs - now(), 0L)
+
     /** Wait before the next HTTP call. Zero when a request may start now. */
     @Synchronized
     fun millisUntilAllowed(): Long {
