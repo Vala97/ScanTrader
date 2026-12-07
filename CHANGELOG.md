@@ -5,13 +5,6 @@ Il formato segue [Keep a Changelog](https://keepachangelog.com/it-IT/1.1.0/).
 
 ## [Non rilasciato]
 
-<<<<<<< HEAD
-### Corretto
-- Magic: se Scryfall non risponde (rete lenta, connessione assente, troppe richieste) la scansione e «Cerca nel catalogo» mostrano «Scryfall non risponde, riprova» invece di «Carta non trovata» / «Nessun candidato». Prima un errore di rete era indistinguibile da una carta inesistente.
-- Magic: dopo il blocco temporaneo di Scryfall (HTTP 429) la scansione manuale e la ricerca per nome aspettano la fine dell'attesa e riprovano da sole (al massimo due volte). La scansione automatica già riprovava al fotogramma successivo.
-- Magic: se il set non viene letto e la prima richiesta online supera i 4 secondi, la scansione fa un secondo tentativo con più tempo (7 secondi) prima di rinunciare.
-- Il log `ScanTrader` (anche nelle build release) scrive una riga `catalog: no result game=… reason=timeout|busy|network|http|404|empty` quando una ricerca nel catalogo non trova niente.
-=======
 ### Aggiunto
 - Collezioni degli amici: la Home ha le schede «Personale» e «Amici». Da «Amici» → «Condividi» scegli quali collezioni mandare (mai la collezione Cardtrader né quelle degli amici); il file JSON parte dal menu di condivisione di Android. Con «Importa», o aprendo il file ricevuto, un'anteprima mostra chi l'ha condiviso, la data e quante copie contiene. Una nuova collezione dello stesso amico sostituisce quella vecchia; eliminare un amico chiede conferma.
 - Le collezioni degli amici sono in sola lettura: niente modifica, spostamento, scansione, CSV, tracker o aggiornamento prezzi. I prezzi restano quelli del giorno della condivisione e non entrano nei tuoi totali; il prezzo manuale non viene mai condiviso.
@@ -28,7 +21,12 @@ Il formato segue [Keep a Changelog](https://keepachangelog.com/it-IT/1.1.0/).
 - Prezzo CardTrader: mediana dei 5 annunci più economici (non più il singolo minimo). Una condizione peggiore non costa mai più di una migliore e resta entro la sua percentuale del Near Mint. Senza annunci Near Mint, Magic passa a Scryfall.
 - «Aggiorna prezzi» in collezione aggiorna anche Yu-Gi-Oh!, Dragon Ball e Union Arena (serve il token CardTrader).
 - Il testo del token e il riferimento del prezzo dicono «stima CardTrader» invece di «media»/«minimo».
->>>>>>> origin/main
+
+### Corretto
+- Magic: se Scryfall non risponde (rete lenta, connessione assente, troppe richieste) la scansione e «Cerca nel catalogo» mostrano «Scryfall non risponde, riprova» invece di «Carta non trovata» / «Nessun candidato». Prima un errore di rete era indistinguibile da una carta inesistente.
+- Magic: dopo il blocco temporaneo di Scryfall (HTTP 429) la scansione manuale e la ricerca per nome aspettano la fine dell'attesa e riprovano da sole (al massimo due volte). La scansione automatica già riprovava al fotogramma successivo.
+- Magic: se il set non viene letto e la prima richiesta online supera i 4 secondi, la scansione fa un secondo tentativo con più tempo (7 secondi) prima di rinunciare.
+- Il log `ScanTrader` (anche nelle build release) scrive una riga `catalog: no result game=… reason=timeout|busy|network|http|404|empty` quando una ricerca nel catalogo non trova niente.
 
 ## [0.7] - 2026-12-01
 
