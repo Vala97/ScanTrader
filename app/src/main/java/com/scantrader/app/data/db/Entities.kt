@@ -10,8 +10,28 @@ import com.scantrader.app.data.model.Game
 data class CollectionEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val name: String,
+    /** For a friend's collection: the date of the friend's share file. */
     val createdAt: Long = System.currentTimeMillis(),
-)
+    /** Null (or anything but [CollectionKind.FRIEND]) is a personal collection. */
+    val kind: String? = null,
+    /** Friend collections only: the sender's stable id from the share file. */
+    val sharerId: String? = null,
+    /** Friend collections only: the name the friend chose. */
+    val sharerName: String? = null,
+    /** Friend collections only: when this snapshot was imported here. */
+    val importedAt: Long? = null,
+) {
+    val isFriend: Boolean get() = CollectionKind.isFriend(kind)
+}
+
+object CollectionKind {
+    const val FRIEND = "friend"
+
+    fun isFriend(kind: String?): Boolean = kind == FRIEND
+
+    /** SQL condition for personal rows of `collections` (alias optional). */
+    const val PERSONAL_SQL = "(kind IS NULL OR kind != 'friend')"
+}
 
 @Entity(
     tableName = "card_entries",
@@ -82,6 +102,38 @@ data class CollectionWithCount(
     val rowCount: Int,
     /** Copies, the sum of those rows' quantities. */
     val cardCount: Int,
+    val kind: String? = null,
+    val sharerId: String? = null,
+    val sharerName: String? = null,
+    val importedAt: Long? = null,
+) {
+    val isFriend: Boolean get() = CollectionKind.isFriend(kind)
+}
+
+/**
+ * «Mi interessa» on a friend's card. Local only, never in a share file.
+ * Keyed by the friend's id and the stock key, so it survives a re-import
+ * of the same friend.
+ */
+@Entity(tableName = "friend_interests", primaryKeys = ["sharerId", "copyKey"])
+data class FriendInterestEntity(
+    val sharerId: String,
+    val copyKey: String,
+    val createdAt: Long = System.currentTimeMillis(),
+)
+
+/** A card row with the name of its (personal) collection. */
+data class PersonalCardRow(
+    @androidx.room.Embedded val card: CardEntryEntity,
+    val collectionName: String,
+)
+
+/** A friend's card with the friend it comes from. */
+data class FriendCardRow(
+    @androidx.room.Embedded val card: CardEntryEntity,
+    val ownerId: String,
+    val ownerName: String,
+    val snapshotAt: Long,
 )
 
 /** CardTrader expansion from `GET /api/v2/expansions` (all games). */

@@ -186,6 +186,13 @@ class SettingsViewModel(private val app: ScanTraderApp) : ViewModel() {
         app.pokemonCatalogs.delete(id)
     }
 
+    /** Name shown to friends in a shared collection. */
+    val sharerName = app.sharer.name
+
+    fun setSharerName(value: String) {
+        app.sharer.setName(value)
+    }
+
     val backupMessage = MutableStateFlow<String?>(null)
     val pendingBackup = MutableStateFlow<CollectionBackup?>(null)
     val backupBusy = MutableStateFlow(false)

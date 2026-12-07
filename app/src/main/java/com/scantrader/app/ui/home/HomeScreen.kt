@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
@@ -19,6 +20,7 @@ import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.ShoppingCart
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -55,14 +57,22 @@ import com.scantrader.app.ui.update.AppUpdateDialog
 @Composable
 fun HomeScreen(
     viewModel: HomeViewModel,
+    friendsViewModel: com.scantrader.app.ui.FriendsViewModel,
     onOpenCollection: (Long) -> Unit,
+    onSearchPersonal: () -> Unit,
+    onSearchFriends: () -> Unit,
     onScan: () -> Unit,
     onSettings: () -> Unit,
     onTracker: () -> Unit,
     onAbout: () -> Unit,
     onShowOnboarding: () -> Unit,
 ) {
-    val collections by viewModel.collections.collectAsStateWithLifecycle()
+    val allCollections by viewModel.collections.collectAsStateWithLifecycle()
+    val collections = remember(allCollections) { allCollections.filter { !it.isFriend } }
+    var tab by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(0) }
+    val pendingFriend by friendsViewModel.pending.collectAsStateWithLifecycle()
+    // A file opened from another app lands on the «Amici» tab.
+    LaunchedEffect(pendingFriend) { if (pendingFriend != null) tab = 1 }
     val showOnboarding by viewModel.showOnboarding.collectAsStateWithLifecycle()
     val appUpdate by viewModel.appUpdate.collectAsStateWithLifecycle()
     var showCreate by remember { mutableStateOf(false) }
@@ -84,12 +94,14 @@ fun HomeScreen(
                     IconButton(onClick = onTracker) { Icon(Icons.Default.ShoppingCart, contentDescription = "DLS Tracker e Cardtrader") }
                     IconButton(onClick = onAbout) { Icon(Icons.Default.Info, contentDescription = "Info") }
                     IconButton(onClick = onSettings) { Icon(Icons.Default.Settings, contentDescription = "Impostazioni") }
-                    IconButton(onClick = { showCreate = true }) { Icon(Icons.Default.Add, contentDescription = "Nuova collezione") }
+                    if (tab == 0) {
+                        IconButton(onClick = { showCreate = true }) { Icon(Icons.Default.Add, contentDescription = "Nuova collezione") }
+                    }
                 },
             )
         },
         floatingActionButton = {
-            ExtendedFloatingActionButton(
+            if (tab == 0) ExtendedFloatingActionButton(
                 onClick = onScan,
                 icon = { Icon(Icons.Default.CameraAlt, contentDescription = null) },
                 text = { Text("Scansiona") },
@@ -103,6 +115,31 @@ fun HomeScreen(
                 .fillMaxSize()
                 .padding(padding),
         ) {
+            androidx.compose.material3.TabRow(selectedTabIndex = tab) {
+                androidx.compose.material3.Tab(
+                    selected = tab == 0,
+                    onClick = { tab = 0 },
+                    text = { Text("Personale") },
+                )
+                androidx.compose.material3.Tab(
+                    selected = tab == 1,
+                    onClick = { tab = 1 },
+                    text = { Text("Amici") },
+                )
+            }
+            if (tab == 1) {
+                FriendsTab(viewModel = friendsViewModel, onOpenCollection = onOpenCollection, onSearch = onSearchFriends)
+            } else {
+            androidx.compose.material3.OutlinedButton(
+                onClick = onSearchPersonal,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 16.dp, end = 16.dp, top = 12.dp),
+            ) {
+                Icon(Icons.Default.Search, contentDescription = null)
+                Spacer(Modifier.width(8.dp))
+                Text("Cerca in tutte le collezioni")
+            }
             if (collections.isEmpty()) {
             Column(
                 Modifier
@@ -170,6 +207,7 @@ fun HomeScreen(
                 }
             }
         }
+            }
         }
     }
 
