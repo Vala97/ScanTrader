@@ -58,7 +58,16 @@ object CatalogFailures {
         if (t is ScryfallBusyException || t is ScryfallUnavailableException) t
         else ScryfallUnavailableException(classify(t), t)
 
-    /** One line, no tokens or collection data: game, reason, what was asked. */
-    fun logLine(game: String, reason: CatalogFailureReason, detail: String): String =
-        "catalog: no result game=$game reason=${reason.log} $detail"
+    /**
+     * One line, no tokens or collection data: game, reason, how long the lookup took, whether
+     * another lookup was in flight (`none`, `other` identity, or `same` identity joined), what was asked.
+     */
+    fun logLine(
+        game: String,
+        reason: CatalogFailureReason,
+        detail: String,
+        elapsedMs: Long,
+        inflight: String,
+    ): String =
+        "catalog: no result game=$game reason=${reason.log} ms=$elapsedMs inflight=$inflight $detail"
 }
