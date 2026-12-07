@@ -99,6 +99,17 @@ class ScanTraderApp : Application(), ImageLoaderFactory {
         private set
     val scanSession = ScanSession()
 
+    /** Friends' collections (read-only snapshots) and «Mi interessa». */
+    lateinit var friends: com.scantrader.app.data.repo.FriendRepository
+        private set
+
+    /** This phone's id and name in a shared collection. */
+    lateinit var sharer: com.scantrader.app.data.prefs.SharerProfile
+        private set
+
+    /** A collection file opened from another app (VIEW / SEND), waiting for Home. */
+    val incomingShare = kotlinx.coroutines.flow.MutableStateFlow<android.net.Uri?>(null)
+
     private val http by lazy { NetworkModule.client() }
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -106,6 +117,8 @@ class ScanTraderApp : Application(), ImageLoaderFactory {
         super.onCreate()
         database = AppDatabase.create(this)
         repository = CardRepository(database)
+        friends = com.scantrader.app.data.repo.FriendRepository(database)
+        sharer = com.scantrader.app.data.prefs.SharerProfile(this)
         val scryfallRetrofit = NetworkModule.retrofit("https://api.scryfall.com/", http)
         scryfall = ScryfallClient(scryfallRetrofit.create(ScryfallApi::class.java))
         val tcgdexRetrofit = NetworkModule.retrofit("https://api.tcgdex.net/", http)
@@ -151,6 +164,7 @@ class ScanTraderApp : Application(), ImageLoaderFactory {
         cardTraderPrices = CardTraderPrices(
             api = cardTraderApi,
             expansionResolver = expansionResolver,
+            conditionCaps = { prefs.currentConditionCaps() },
             token = { secrets.getCardTraderToken() },
         )
         // Riftbound: catalogo da CardTrader (serve il token), salvato sul telefono

@@ -137,9 +137,22 @@ class CollectionViewModel(
         app.repository.collectionList()
             .map { rows ->
                 val mirror = app.tracker.mirrorId
-                rows.filter { it.id != collectionId && it.id != mirror }
+                rows.filter { it.id != collectionId && it.id != mirror && !it.isFriend }
             }
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+    /** «Mi interessa» keys (stock keys) of this friend's collection; empty for a personal one. */
+    val interests: StateFlow<Set<String>> = combine(collection, app.friends.interests()) { owner, marks ->
+        val sharer = owner?.takeIf { it.isFriend }?.sharerId ?: return@combine emptySet()
+        marks.filter { it.sharerId == sharer }.map { it.copyKey }.toSet()
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptySet())
+
+    fun toggleInterest(card: CardEntryEntity) {
+        val owner = collection.value?.takeIf { it.isFriend } ?: return
+        val sharer = owner.sharerId ?: return
+        val next = card.copyKey !in interests.value
+        viewModelScope.launch { app.friends.setInterest(sharer, card.copyKey, next) }
+    }
+
     val exporting = MutableStateFlow(false)
     val priceRefresh = MutableStateFlow(PriceRefreshState())
     private val priceRefreshRunning = AtomicBoolean(false)
@@ -328,6 +341,8 @@ class CollectionViewModel(
 
     /** Re-quotes every row in this collection, not the filtered list. */
     fun refreshCollectionPrices() {
+        // A friend's prices are the snapshot they shared: never re-quoted here.
+        if (collection.value?.isFriend == true) return
         if (!priceRefreshRunning.compareAndSet(false, true)) return
         val snapshot = cards.value.toList()
         viewModelScope.launch {
@@ -437,7 +452,8 @@ class CollectionViewModel(
                     load = { code, id -> app.tcgdexLive.freshCard(code, id) },
                 )
             },
-            onePieceBlueprint = { card -> app.cardTraderPrices.onePieceBlueprintId(card) },
+            ctGameBlueprint = { card -> app.cardTraderPrices.ctGameBlueprintId(card) },
+            mtgSource = app.prefs.priceSource(Game.MTG),
         )
     }
 
@@ -2489,7 +2505,8 @@ class ScanViewModel(private val app: ScanTraderApp) : ViewModel() {
 class ConfirmViewModel(private val app: ScanTraderApp) : ViewModel() {
     val collections: StateFlow<List<CollectionEntity>> =
         app.repository.collectionList()
-            .map { list -> list.filter { it.id != app.tracker.mirrorId } } // non si salvano scansioni nella collezione "Cardtrader"
+            // non si salvano scansioni nella collezione "Cardtrader" ne' in quelle degli amici
+            .map { list -> list.filter { it.id != app.tracker.mirrorId && !it.isFriend } }
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
     val defaults: StateFlow<ScanDefaults> =
         app.prefs.defaults.stateIn(
@@ -2756,9 +2773,10 @@ class ConfirmViewModel(private val app: ScanTraderApp) : ViewModel() {
     }
 
     /**
-     * Pokémon keeps its Cardmarket EUR. Magic uses the cheapest CardTrader listing
-     * for the chosen language when a token is saved; otherwise Scryfall EUR
-     * (exact printing, then English same set/number, then cheapest recent print).
+     * Pokémon keeps its Cardmarket EUR. Magic follows «Fonte prezzo»: the CardTrader
+     * estimate for the chosen language and condition when a token is saved, and
+     * Scryfall EUR (exact printing, then English same set/number, then cheapest
+     * recent print) as the other source or fallback.
      */
     suspend fun proposePrice(
         card: IdentifiedCard,
@@ -2776,6 +2794,7 @@ class ConfirmViewModel(private val app: ScanTraderApp) : ViewModel() {
         englishScryfallId = { set, number ->
             runCatching { app.scryfall.cardBySetAndNumber(set, number).id }.getOrNull()
         },
+        mtgSource = if (card.game == Game.MTG) app.prefs.priceSource(Game.MTG) else com.scantrader.app.data.catalog.PriceSource.AUTO,
     )
 
     fun setCondition(condition: CardCondition) {

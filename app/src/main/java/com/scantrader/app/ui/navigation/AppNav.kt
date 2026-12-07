@@ -46,9 +46,14 @@ fun AppNav() {
     NavHost(navController = nav, startDestination = "home") {
         composable("home") {
             val vm: HomeViewModel = viewModel(factory = HomeViewModel.factory(app))
+            val friendsVm: com.scantrader.app.ui.FriendsViewModel =
+                viewModel(factory = com.scantrader.app.ui.FriendsViewModel.factory(app))
             HomeScreen(
                 viewModel = vm,
+                friendsViewModel = friendsVm,
                 onOpenCollection = { nav.navigate("collection/$it") },
+                onSearchPersonal = { nav.navigate("search/personal") },
+                onSearchFriends = { nav.navigate("search/friends") },
                 onScan = { nav.navigate("scan?collectionId=") },
                 onSettings = { nav.navigate("settings") },
                 onTracker = { nav.navigate("tracker") },
@@ -175,6 +180,21 @@ fun AppNav() {
                     }
                 }
             }
+        }
+        composable(
+            "search/{mode}",
+            arguments = listOf(navArgument("mode") { type = NavType.StringType }),
+        ) { entry ->
+            val friends = entry.arguments?.getString("mode") == "friends"
+            val vm: com.scantrader.app.ui.CrossSearchViewModel = viewModel(
+                key = "search-$friends",
+                factory = com.scantrader.app.ui.CrossSearchViewModel.factory(app, friends),
+            )
+            com.scantrader.app.ui.search.CrossSearchScreen(
+                viewModel = vm,
+                onBack = { nav.popBackStack() },
+                onOpenCard = { collectionId, cardId -> nav.navigate("collection/$collectionId?edit=$cardId") },
+            )
         }
         composable("settings") {
             val vm: SettingsViewModel = viewModel(factory = SettingsViewModel.factory(app))

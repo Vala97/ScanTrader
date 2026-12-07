@@ -510,6 +510,15 @@ fun ConfirmScreen(
                             fontWeight = FontWeight.Medium,
                             modifier = Modifier.clickable { cancelAutoSave(AutoSaveControl.Gesture.PRICE) },
                         )
+                        if (priceLine != null &&
+                            com.scantrader.app.data.catalog.PriceSource.ignoresCondition(current.priceSource)
+                        ) {
+                            Text(
+                                "Uguale per ogni condizione",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                         if (current.game != com.scantrader.app.data.model.Game.POKEMON &&
                             !foil &&
                             !current.priceEurFoil.isNullOrBlank()

@@ -14,6 +14,8 @@
 -keep class com.scantrader.app.data.export.BackupCollection { *; }
 -keep class com.scantrader.app.data.export.BackupCard { *; }
 -keep class com.scantrader.app.data.export.CollectionImportMode { *; }
+# Collection shared with a friend (same card model, kind + version written by hand).
+-keep class com.scantrader.app.data.export.FriendShare { *; }
 -keep class com.scantrader.app.data.model.Game { *; }
 -keepclassmembers class * {
     @com.google.gson.annotations.SerializedName <fields>;

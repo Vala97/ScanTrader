@@ -5,11 +5,30 @@ Il formato segue [Keep a Changelog](https://keepachangelog.com/it-IT/1.1.0/).
 
 ## [Non rilasciato]
 
+<<<<<<< HEAD
 ### Corretto
 - Magic: se Scryfall non risponde (rete lenta, connessione assente, troppe richieste) la scansione e «Cerca nel catalogo» mostrano «Scryfall non risponde, riprova» invece di «Carta non trovata» / «Nessun candidato». Prima un errore di rete era indistinguibile da una carta inesistente.
 - Magic: dopo il blocco temporaneo di Scryfall (HTTP 429) la scansione manuale e la ricerca per nome aspettano la fine dell'attesa e riprovano da sole (al massimo due volte). La scansione automatica già riprovava al fotogramma successivo.
 - Magic: se il set non viene letto e la prima richiesta online supera i 4 secondi, la scansione fa un secondo tentativo con più tempo (7 secondi) prima di rinunciare.
 - Il log `ScanTrader` (anche nelle build release) scrive una riga `catalog: no result game=… reason=timeout|busy|network|http|404|empty` quando una ricerca nel catalogo non trova niente.
+=======
+### Aggiunto
+- Collezioni degli amici: la Home ha le schede «Personale» e «Amici». Da «Amici» → «Condividi» scegli quali collezioni mandare (mai la collezione Cardtrader né quelle degli amici); il file JSON parte dal menu di condivisione di Android. Con «Importa», o aprendo il file ricevuto, un'anteprima mostra chi l'ha condiviso, la data e quante copie contiene. Una nuova collezione dello stesso amico sostituisce quella vecchia; eliminare un amico chiede conferma.
+- Le collezioni degli amici sono in sola lettura: niente modifica, spostamento, scansione, CSV, tracker o aggiornamento prezzi. I prezzi restano quelli del giorno della condivisione e non entrano nei tuoi totali; il prezzo manuale non viene mai condiviso.
+- «Mi interessa» sulle carte degli amici: resta sul telefono, non va nel file e sopravvive quando l'amico ti manda una collezione aggiornata.
+- «Cerca in tutte le collezioni» (Personale): una carta per nome, espansione o numero in tutte le tue collezioni, con collezione, quantità e condizione; toccando un risultato si apre la carta.
+- «Chi ha questa carta?» (Amici): la stessa ricerca tra le collezioni degli amici, con il nome di chi ce l'ha, e il filtro «Solo «Mi interessa»».
+- Impostazioni → «Condivisione con gli amici»: il nome che vedono gli amici.
+- Impostazioni › Prezzi › «Fonte prezzo» per gioco: Magic può usare Automatico, CardTrader o Scryfall (Cardmarket); Pokémon usa Cardmarket (TCGdex); One Piece, Riftbound, Yu-Gi-Oh!, Dragon Ball e Union Arena usano CardTrader. Se la fonte scelta non ha un prezzo si usa l'altra, quando c'è.
+- Impostazioni › Prezzi › «Prezzo massimo per condizione»: ogni condizione peggiore vale al massimo una percentuale del Near Mint (predefiniti SP 80%, MP 65%, HP 50%, Poor 35%), con «Ripristina predefiniti». Le percentuali non possono crescere scendendo di condizione.
+- In conferma, sotto il prezzo Scryfall o Cardmarket, la nota «Uguale per ogni condizione».
+
+### Cambiato
+- Backup collezioni: l'esportazione e «Sostituisci» riguardano solo le tue collezioni; quelle degli amici restano. Un file condiviso da un amico non si importa come backup.
+- Prezzo CardTrader: mediana dei 5 annunci più economici (non più il singolo minimo). Una condizione peggiore non costa mai più di una migliore e resta entro la sua percentuale del Near Mint. Senza annunci Near Mint, Magic passa a Scryfall.
+- «Aggiorna prezzi» in collezione aggiorna anche Yu-Gi-Oh!, Dragon Ball e Union Arena (serve il token CardTrader).
+- Il testo del token e il riferimento del prezzo dicono «stima CardTrader» invece di «media»/«minimo».
+>>>>>>> origin/main
 
 ## [0.7] - 2026-12-01
 

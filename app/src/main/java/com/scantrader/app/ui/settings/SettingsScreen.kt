@@ -25,6 +25,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -48,6 +49,11 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.stringResource
 import com.scantrader.app.R
+import com.scantrader.app.data.catalog.ConditionCaps
+import com.scantrader.app.data.catalog.PriceSource
+import com.scantrader.app.data.model.CardCondition
+import com.scantrader.app.data.model.Game
+import kotlin.math.roundToInt
 import com.scantrader.app.scan.LensCatalog
 import com.scantrader.app.scan.LensOption
 import com.scantrader.app.ui.NeuralPackPrompt
@@ -72,6 +78,8 @@ fun SettingsScreen(
     val catalogLines by viewModel.catalogStatus.collectAsStateWithLifecycle()
     LaunchedEffect(Unit) { viewModel.refreshCatalogStatus() }
     val tokenSaved by viewModel.hasCardTraderToken.collectAsStateWithLifecycle()
+    val priceSources by viewModel.priceSources.collectAsStateWithLifecycle()
+    val conditionCaps by viewModel.conditionCaps.collectAsStateWithLifecycle()
     val neural by viewModel.neuralPackState.collectAsStateWithLifecycle()
     val mtgCatalog by viewModel.mtgCatalog.collectAsStateWithLifecycle()
     val pokemonNeural by viewModel.pokemonPackState.collectAsStateWithLifecycle()
@@ -79,6 +87,7 @@ fun SettingsScreen(
     val lensOptions by viewModel.lensOptions.collectAsStateWithLifecycle()
     val appUpdate by viewModel.appUpdate.collectAsStateWithLifecycle()
     val backupMessage by viewModel.backupMessage.collectAsStateWithLifecycle()
+    val sharerName by viewModel.sharerName.collectAsStateWithLifecycle()
     val pendingBackup by viewModel.pendingBackup.collectAsStateWithLifecycle()
     val backupBusy by viewModel.backupBusy.collectAsStateWithLifecycle()
     val context = LocalContext.current
@@ -262,6 +271,18 @@ fun SettingsScreen(
                 }
             }
 
+            SettingsSection(title = "Prezzi") {
+                PriceSourceSettings(
+                    sources = priceSources,
+                    onSelect = viewModel::setPriceSource,
+                )
+                ConditionCapsSettings(
+                    caps = conditionCaps,
+                    onCommit = viewModel::setConditionCaps,
+                    onReset = viewModel::resetConditionCaps,
+                )
+            }
+
             SettingsSection(title = "Riconoscimento MTG") {
                 Text(
                     "Pack neurale on-device (${NeuralPackManager.APPROX_SIZE_LABEL}). " +
@@ -391,10 +412,18 @@ fun SettingsScreen(
                 }
             }
 
+            SettingsSection(title = "Condivisione con gli amici") {
+                SharerNameField(
+                    saved = sharerName,
+                    onSave = viewModel::setSharerName,
+                )
+            }
+
             SettingsSection(title = "Backup collezioni") {
                 Text(
                     "Salva o ripristina le collezioni sul telefono in un file JSON ScanTrader. " +
-                        "Il CSV dalla collezione resta per Caricare su CardTrader.",
+                        "Il CSV dalla collezione resta per Caricare su CardTrader. " +
+                        "Le collezioni degli amici non entrano nel backup e non vengono toccate.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -442,7 +471,7 @@ fun SettingsScreen(
                 Text(
                     "Il file ha ${backup.collections.size} collezioni ($cards carte).\n\n" +
                         "Aggiungi: crea collezioni nuove (nomi già presenti diventano «… (import)»).\n" +
-                        "Sostituisci: cancella le collezioni locali attuali e importa le nuove.",
+                        "Sostituisci: cancella le tue collezioni attuali e importa le nuove (quelle degli amici restano).",
                 )
             },
             confirmButton = {
@@ -516,7 +545,8 @@ private fun CardTraderTokenField(
     Text("Token API CardTrader")
     Text(
         if (saved) {
-            "Token salvato sul telefono, cifrato. One Piece e Riftbound trovano le carte solo con questo token. Il prezzo Magic è la media CardTrader."
+            "Token salvato sul telefono, cifrato. One Piece e Riftbound trovano le carte solo con questo token. " +
+                "Il prezzo CardTrader è una stima: la mediana degli annunci più economici, con la regola delle condizioni (vedi Prezzi)."
         } else {
             "One Piece e Riftbound non trovano le carte senza questo token. Il prezzo Magic, senza token, resta Scryfall in euro. Il token non esce dal telefono."
         },
@@ -546,6 +576,93 @@ private fun CardTraderTokenField(
         }
     }
 }
+
+@Composable
+private fun PriceSourceSettings(
+    sources: Map<Game, PriceSource>,
+    onSelect: (Game, PriceSource) -> Unit,
+) {
+    Text("Fonte prezzo")
+    Text(
+        "Da dove arriva il prezzo automatico, gioco per gioco. Se la fonte scelta non ha un prezzo, " +
+            "si usa l’altra quando c’è. I prezzi manuali non cambiano.",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    for (game in PriceSource.GAMES) {
+        val options = PriceSource.optionsFor(game)
+        val selected = sources[game] ?: PriceSource.parse(game, null)
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            if (options.size > 1) {
+                SimpleDropdown(
+                    label = game.shareLabel,
+                    options = options,
+                    selected = selected,
+                    onSelect = { onSelect(game, it) },
+                    labelOf = { it.label },
+                )
+            } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(game.shareLabel, style = MaterialTheme.typography.bodyMedium)
+                    Text(selected.label, style = MaterialTheme.typography.bodyMedium)
+                }
+            }
+            Text(
+                PriceSource.describe(game, selected),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+@Composable
+private fun ConditionCapsSettings(
+    caps: ConditionCaps,
+    onCommit: (ConditionCaps) -> Unit,
+    onReset: () -> Unit,
+) {
+    var draft by remember(caps) { mutableStateOf(caps) }
+    Text("Prezzo massimo per condizione")
+    Text(
+        "Per i prezzi CardTrader, in percentuale sul Near Mint della stessa carta. " +
+            "Se una condizione peggiore costa quanto il Near Mint o più della sua percentuale, " +
+            "si usa la percentuale del Near Mint. Una condizione peggiore non costa mai più di una migliore.",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    for (condition in ConditionCaps.WORSE_CONDITIONS) {
+        val percent = draft.percentFor(condition)
+        Column {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(conditionCapLabel(condition), style = MaterialTheme.typography.bodyMedium)
+                Text("$percent%", style = MaterialTheme.typography.bodyMedium)
+            }
+            Slider(
+                value = percent.toFloat(),
+                onValueChange = { draft = draft.withPercent(condition, it.roundToInt()) },
+                onValueChangeFinished = { onCommit(draft) },
+                valueRange = ConditionCaps.RANGE.first.toFloat()..ConditionCaps.RANGE.last.toFloat(),
+                steps = ConditionCaps.RANGE.last - ConditionCaps.RANGE.first - 1,
+            )
+        }
+    }
+    TextButton(onClick = onReset) {
+        Text(
+            "Ripristina predefiniti (${ConditionCaps.DEFAULT_SP} / ${ConditionCaps.DEFAULT_MP} / " +
+                "${ConditionCaps.DEFAULT_HP} / ${ConditionCaps.DEFAULT_POOR})",
+        )
+    }
+}
+
+private fun conditionCapLabel(condition: CardCondition): String =
+    if (condition == CardCondition.DAMAGED) "Poor / Damaged" else condition.label
 
 @Composable
 private fun PokemonCatalogRowCard(
@@ -660,4 +777,24 @@ private fun neuralStatusLabel(state: NeuralPackState): String = when (state) {
     is NeuralPackState.Downloading -> "${state.label} (${(state.progress * 100).toInt()}%)"
     is NeuralPackState.Ready -> "Pronto · ${state.cardCount} carte"
     is NeuralPackState.Error -> "Errore: ${state.message}"
+}
+
+@Composable
+private fun SharerNameField(saved: String, onSave: (String) -> Unit) {
+    var draft by androidx.compose.runtime.remember(saved) { androidx.compose.runtime.mutableStateOf(saved) }
+    Text(
+        "Il nome che vedono gli amici quando ricevono una tua collezione.",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    OutlinedTextField(
+        value = draft,
+        onValueChange = { draft = it.take(com.scantrader.app.data.prefs.SharerProfile.MAX_NAME) },
+        label = { Text("Il tuo nome") },
+        singleLine = true,
+    )
+    val clean = com.scantrader.app.data.prefs.SharerProfile.cleanName(draft)
+    TextButton(onClick = { onSave(clean) }, enabled = clean.isNotEmpty() && clean != saved) {
+        Text("Salva nome")
+    }
 }

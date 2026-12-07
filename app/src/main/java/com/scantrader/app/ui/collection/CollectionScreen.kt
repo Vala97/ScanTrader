@@ -36,6 +36,8 @@ import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.FavoriteBorder
 import kotlinx.coroutines.launch
 import androidx.compose.material.icons.filled.ShoppingCart
 import androidx.compose.material.icons.filled.Close
@@ -118,6 +120,9 @@ fun CollectionScreen(
     var confirmingMove by remember { mutableStateOf<MoveConfirm?>(null) }
     val context = LocalContext.current
     val title = collection?.name ?: "Collezione"
+    // A friend's collection: look only. No edit, move, scan, CSV, tracker or price refresh.
+    val readOnly = collection?.isFriend == true
+    val interests by viewModel.interests.collectAsStateWithLifecycle()
     var editingId by remember { mutableStateOf<Long?>(null) }
     var previewId by remember { mutableStateOf<Long?>(null) }
     var openedInitialEdit by rememberSaveable { mutableStateOf(false) }
@@ -160,10 +165,13 @@ fun CollectionScreen(
             copySession = CopySession(row.id, owned.coerceAtMost(row.quantity))
         }
     }
-    androidx.compose.runtime.LaunchedEffect(cards, initialEditId) {
+    androidx.compose.runtime.LaunchedEffect(cards, initialEditId, collection) {
         if (openedInitialEdit || initialEditId == null || cards.isEmpty() || returnToScan) return@LaunchedEffect
+        val owner = collection ?: return@LaunchedEffect
         openedInitialEdit = true
-        if (cards.any { it.id == initialEditId }) editingId = initialEditId
+        if (cards.any { it.id == initialEditId }) {
+            if (owner.isFriend) previewId = initialEditId else editingId = initialEditId
+        }
     }
     // giochi ed espansioni chiusi a mano (restano chiusi girando il telefono)
     var collapsed by rememberSaveable { mutableStateOf(setOf<String>()) }
@@ -223,8 +231,10 @@ fun CollectionScreen(
                             indication = null,
                             onClick = {},
                             onLongClick = {
-                                renameError = null
-                                renaming = true
+                                if (!readOnly) {
+                                    renameError = null
+                                    renaming = true
+                                }
                             },
                         ),
                     )
@@ -236,6 +246,7 @@ fun CollectionScreen(
                     }
                 },
                 actions = {
+                    if (!readOnly) {
                     if (tracker.linked) {
                         IconButton(onClick = {
                             val id = collection?.id ?: return@IconButton
@@ -267,6 +278,7 @@ fun CollectionScreen(
                     IconButton(onClick = onScan) {
                         Icon(Icons.Default.CameraAlt, contentDescription = "Scan")
                     }
+                    }
                 },
             )
         },
@@ -282,7 +294,7 @@ fun CollectionScreen(
                 Text("Nessuna carta", style = MaterialTheme.typography.titleLarge)
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    "Scansiona o cerca per aggiungere.",
+                    if (readOnly) "Questa collezione condivisa non ha carte." else "Scansiona o cerca per aggiungere.",
                     style = MaterialTheme.typography.bodyLarge,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -306,6 +318,11 @@ fun CollectionScreen(
                     onClear = viewModel::clearBrowse,
                     priceRefresh = priceRefresh,
                     onRefreshPrices = viewModel::refreshCollectionPrices,
+                    snapshotNote = collection?.takeIf { it.isFriend }?.let { friend ->
+                        "Collezione di ${friend.sharerName ?: friend.name} del " +
+                            "${com.scantrader.app.ui.home.friendDate(friend.createdAt)}: " +
+                            "prezzi di quel giorno, non aggiornati e non sommati alle tue collezioni."
+                    },
                 )
                 if (selecting) {
                     SelectionBar(
@@ -378,8 +395,11 @@ fun CollectionScreen(
                                         GalleryTile(
                                             card = card,
                                             selected = if (selecting) card.id in selected else null,
+                                            interested = readOnly && card.copyKey in interests,
                                             onClick = {
-                                                if (selecting) {
+                                                if (readOnly) {
+                                                    previewId = card.id
+                                                } else if (selecting) {
                                                     selected = CollectionSelection.toggle(selected, card.id)
                                                 } else {
                                                     editingId = card.id
@@ -404,7 +424,7 @@ fun CollectionScreen(
         }
     }
 
-    if (editing != null) {
+    if (editing != null && !readOnly) {
         val owned = copySession?.owned
         val shownQuantity = owned ?: editing.quantity
         ModalBottomSheet(
@@ -510,10 +530,14 @@ fun CollectionScreen(
         CardPreviewDialog(
             card = preview,
             onDismiss = { previewId = null },
-            onEdit = {
-                editingId = preview.id
-                previewId = null
+            onEdit = if (readOnly) null else {
+                {
+                    editingId = preview.id
+                    previewId = null
+                }
             },
+            interested = if (readOnly) preview.copyKey in interests else null,
+            onToggleInterest = { viewModel.toggleInterest(preview) },
         )
     }
 
@@ -654,6 +678,8 @@ private fun CollectionBrowseBar(
     onClear: () -> Unit,
     priceRefresh: com.scantrader.app.ui.PriceRefreshState,
     onRefreshPrices: () -> Unit,
+    /** Friend's snapshot: shown instead of «Aggiorna prezzi». */
+    snapshotNote: String? = null,
 ) {
     val controls = browser.controls
     Column(
@@ -758,7 +784,7 @@ private fun CollectionBrowseBar(
                 fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.weight(1f),
             )
-            TextButton(
+            if (snapshotNote == null) TextButton(
                 onClick = onRefreshPrices,
                 enabled = !priceRefresh.running,
             ) {
@@ -774,7 +800,14 @@ private fun CollectionBrowseBar(
                 TextButton(onClick = onClear) { Text("Rimuovi filtri") }
             }
         }
-        priceRefresh.message?.takeIf { !priceRefresh.running }?.let { message ->
+        snapshotNote?.let { note ->
+            Text(
+                note,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        priceRefresh.message?.takeIf { !priceRefresh.running && snapshotNote == null }?.let { message ->
             Text(
                 message,
                 style = MaterialTheme.typography.bodySmall,
@@ -924,6 +957,7 @@ private fun GalleryTile(
     selected: Boolean?,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
+    interested: Boolean = false,
 ) {
     val price = tilePrice(card)
     val setCode = card.setCode.trim().uppercase()
@@ -942,6 +976,19 @@ private fun GalleryTile(
                 .fillMaxWidth()
                 .aspectRatio(63f / 88f),
         )
+        if (interested) {
+            Icon(
+                Icons.Default.Favorite,
+                contentDescription = "Mi interessa",
+                tint = Color.White,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(6.dp)
+                    .background(MaterialTheme.colorScheme.primary, RoundedCornerShape(8.dp))
+                    .padding(3.dp)
+                    .size(16.dp),
+            )
+        }
         if (selected == true) {
             Text(
                 text = "✓",
@@ -1044,7 +1091,10 @@ internal fun collectionTileBadges(language: String, foil: Boolean): List<String>
 private fun CardPreviewDialog(
     card: CardEntryEntity,
     onDismiss: () -> Unit,
-    onEdit: () -> Unit,
+    onEdit: (() -> Unit)?,
+    /** Friend's card: null hides the «Mi interessa» button. */
+    interested: Boolean? = null,
+    onToggleInterest: () -> Unit = {},
 ) {
     val number = card.collectorNumber.trim()
     val langAbbr = CardLanguage.abbrOf(card.language)
@@ -1089,8 +1139,21 @@ private fun CardPreviewDialog(
                     .padding(8.dp),
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                IconButton(onClick = onEdit) {
-                    Icon(Icons.Default.Edit, contentDescription = "Modifica", tint = Color.White)
+                if (interested != null) {
+                    TextButton(onClick = onToggleInterest) {
+                        Icon(
+                            if (interested) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                            contentDescription = null,
+                            tint = Color.White,
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(if (interested) "Ti interessa" else "Mi interessa", color = Color.White)
+                    }
+                }
+                if (onEdit != null) {
+                    IconButton(onClick = onEdit) {
+                        Icon(Icons.Default.Edit, contentDescription = "Modifica", tint = Color.White)
+                    }
                 }
                 IconButton(onClick = onDismiss) {
                     Icon(Icons.Default.Close, contentDescription = "Chiudi", tint = Color.White)

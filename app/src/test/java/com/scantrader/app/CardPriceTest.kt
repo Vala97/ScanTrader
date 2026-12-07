@@ -17,7 +17,7 @@ class CardPriceTest {
             condition = "Near Mint",
         )
         assertEquals(
-            "€0.15 · minimo CardTrader · Near Mint · ITA",
+            "€0.15 · stima CardTrader · Near Mint · ITA",
             CardPrice.automaticReference(card),
         )
     }

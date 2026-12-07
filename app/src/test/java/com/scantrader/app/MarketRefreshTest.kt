@@ -31,7 +31,10 @@ class MarketRefreshTest {
         assertEquals(MarketRefresh.quoteKey(normal), MarketRefresh.quoteKey(normal.copy(id = 9L, quantity = 4)))
         assertTrue(MarketRefresh.canQuote(Game.POKEMON))
         assertTrue(MarketRefresh.canQuote(Game.ONE_PIECE))
-        assertFalse(MarketRefresh.canQuote(Game.YUGIOH))
+        assertTrue(MarketRefresh.canQuote(Game.YUGIOH))
+        assertTrue(MarketRefresh.canQuote(Game.DRAGON_BALL))
+        assertTrue(MarketRefresh.canQuote(Game.UNION_ARENA))
+        assertFalse(MarketRefresh.canQuote(Game.OTHER))
     }
 
     @Test
@@ -76,11 +79,11 @@ class MarketRefreshTest {
     fun oneFetchCoversDuplicatePrintsAndSkipsOtherGames() = runBlocking {
         val first = row(id = 1L, priceEur = "1.00", priceSource = "Scryfall")
         val twin = first.copy(id = 2L, quantity = 3)
-        val yugioh = row(id = 3L, game = Game.YUGIOH, priceEur = "0.40", priceSource = "CardTrader")
+        val other = row(id = 3L, game = Game.OTHER, priceEur = "0.40", priceSource = "CardTrader")
         val seen = mutableListOf<Long>()
         val saved = mutableListOf<Long>()
         val outcome = CollectionPriceRefresh.run(
-            cards = listOf(first, twin, yugioh),
+            cards = listOf(first, twin, other),
             quote = { card ->
                 seen += card.id
                 InventoryMarket.Result.Priced(quote(eur = "2.00", source = "Scryfall"))
@@ -186,7 +189,7 @@ class MarketRefreshTest {
         assertEquals(1, outcome.failed)
         assertTrue(outcome.needsToken)
         assertEquals(
-            "Aggiornati 1. One Piece e Riftbound richiedono il token CardTrader.",
+            "Aggiornati 1. I giochi con prezzo CardTrader richiedono il token.",
             outcome.message,
         )
     }

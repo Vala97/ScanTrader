@@ -23,7 +23,7 @@ object CollectionPriceRefresh {
                 needsToken && stored == 0 && failed > 0 && failed + unsupported == total ->
                     "Serve il token CardTrader in Impostazioni. I prezzi precedenti restano."
                 needsToken && stored > 0 ->
-                    "Aggiornati $stored. One Piece e Riftbound richiedono il token CardTrader."
+                    "Aggiornati $stored. I giochi con prezzo CardTrader richiedono il token."
                 failed == 0 && stored == 0 -> "Nessun prezzo di mercato da aggiornare"
                 failed == 0 && unsupported > 0 -> "Prezzi aggiornati. $unsupported senza listino."
                 failed == 0 -> "Prezzi aggiornati"
