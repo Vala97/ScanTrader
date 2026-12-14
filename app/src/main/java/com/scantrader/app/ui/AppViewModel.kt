@@ -846,7 +846,9 @@ class ScanViewModel(private val app: ScanTraderApp) : ViewModel() {
         autoHitPending.set(false)
         autoBusy.set(false)
         lastAutoAttemptMs = 0
-        clearSameCardLock()
+        // The consecutive memory stays: a card taken by hand with auto-scan off
+        // must still block the next auto accept of the same printing.
+        clearSameCardLock(keepConsecutive = true)
         autoStatus.value = if (value) "Inquadra la carta…" else null
     }
 
@@ -879,7 +881,12 @@ class ScanViewModel(private val app: ScanTraderApp) : ViewModel() {
         autoHitPending.set(false)
         autoBusy.set(false)
         val closed = acceptedLock.snapshot
-        duplicateGuard.onOverlayClosed(closed?.key, closed?.name)
+        val manual = noteManualTakenOnClose()
+        if (manual != null) {
+            duplicateGuard.onOverlayClosed(manual.key, manual.name)
+        } else {
+            duplicateGuard.onOverlayClosed(closed?.key, closed?.name)
+        }
         acceptedLock.clear()
         cancelSpeculative()
         catalogDebounce.reset()
@@ -913,6 +920,7 @@ class ScanViewModel(private val app: ScanTraderApp) : ViewModel() {
             manualCapture.set(true)
             autoHitPending.set(false)
         }
+        app.scanSession.manualTaken.begin()
         autoFrameJob?.cancel()
         autoFrameJob = null
         autoFrames.noteSceneChanged(FrameGate.MOTION_MAX + 1.0)
@@ -930,6 +938,7 @@ class ScanViewModel(private val app: ScanTraderApp) : ViewModel() {
     /** Confirmation is on screen. Stop the button ring; keep auto-scan paused. */
     fun onManualSheetShown() {
         manualShotBusy.value = false
+        app.scanSession.manualTaken.noteShown()
         if (manualCapture.get() && !manualSheetLogged) {
             manualSheetLogged = true
             com.scantrader.app.scan.ScanDebug.d("manual: confirm shown")
@@ -947,6 +956,27 @@ class ScanViewModel(private val app: ScanTraderApp) : ViewModel() {
     /** This confirmation must not autosave, even when the auto-scan switch is on. */
     fun noteManualConfirm() {
         app.scanSession.manualConfirm = true
+    }
+
+    /**
+     * Manual search opened the confirmation (search button, or a failed shutter
+     * that fell through to search). A card saved there counts as last taken.
+     */
+    fun noteManualSearch() {
+        app.scanSession.manualTaken.begin()
+    }
+
+    /**
+     * The manual confirmation closed: the card saved there, otherwise the top
+     * candidate of the shot, becomes the last taken card. Never blocks the shot.
+     */
+    private fun noteManualTakenOnClose(): com.scantrader.app.scan.ManualTakenCard.Noted? {
+        val noted = app.scanSession.manualTaken.closeIfShown() ?: return null
+        consecutiveGuard.noteAccepted(noted.card, com.scantrader.app.scan.TakenBy.MANUAL)
+        com.scantrader.app.scan.ScanDebug.decision(
+            com.scantrader.app.scan.ManualTakenCard.logLine(noted.card),
+        )
+        return noted
     }
 
     fun canAcceptAutoFrame(nowMs: Long = System.currentTimeMillis()): Boolean {
@@ -995,6 +1025,7 @@ class ScanViewModel(private val app: ScanTraderApp) : ViewModel() {
                 // Manual path: requireMatch is false, so the consecutive-printing
                 // and autosave duplicate guards are not updated.
                 analyze(bitmap, requireMatch = false)
+                app.scanSession.manualTaken.noteTop(app.scanSession.candidates.firstOrNull())
                 val name = app.scanSession.candidates.firstOrNull()?.name
                 com.scantrader.app.scan.ScanDebug.d("manual: result ${name ?: "null"}")
                 noteManualConfirm()
@@ -2067,7 +2098,8 @@ class ScanViewModel(private val app: ScanTraderApp) : ViewModel() {
                     "autosave: skipped (same printing as last accepted " +
                         "set=${repeatCard.setCode} cn=${repeatCard.collectorNumber} " +
                         "lang=${repeatCard.printedLang ?: repeatCard.catalogLang} " +
-                        "finish=${repeatCard.finish ?: "standard"})",
+                        "finish=${repeatCard.finish ?: "standard"} " +
+                        "last=${consecutiveGuard.lastTakenBy?.logValue ?: "auto"})",
                 )
             }
             val savedNow = app.scanSession.lastSaved.value
@@ -2260,10 +2292,10 @@ class ScanViewModel(private val app: ScanTraderApp) : ViewModel() {
         app.scanSession.noteFramed(sameAsSaved = false, recognizedName = null)
     }
 
-    private fun clearSameCardLock() {
+    private fun clearSameCardLock(keepConsecutive: Boolean = false) {
         acceptedLock.clear()
         duplicateGuard.clear()
-        consecutiveGuard.clear()
+        if (!keepConsecutive) consecutiveGuard.clear()
         heldPrintingLuma = null
         cancelSpeculative()
         catalogDebounce.reset()
@@ -2820,6 +2852,7 @@ class ConfirmViewModel(private val app: ScanTraderApp) : ViewModel() {
                 val rowId = app.repository.saveCard(collectionId, card, quantity, language, condition, foil)
                 app.tracker.cardSaved(card, quantity, language, condition, foil, rowId) // al DLS Tracker, poi Cardtrader
                 app.scanSession.pendingAutoSave = null
+                app.scanSession.manualTaken.noteSaved(card)
                 app.scanSession.noteSaved(
                     com.scantrader.app.scan.LastSavedCard(
                         name = card.name,
