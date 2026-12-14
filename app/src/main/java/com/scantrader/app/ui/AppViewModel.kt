@@ -881,11 +881,12 @@ class ScanViewModel(private val app: ScanTraderApp) : ViewModel() {
         autoHitPending.set(false)
         autoBusy.set(false)
         val closed = acceptedLock.snapshot
-        val manual = noteManualTakenOnClose()
-        if (manual != null) {
-            duplicateGuard.onOverlayClosed(manual.key, manual.name)
-        } else {
-            duplicateGuard.onOverlayClosed(closed?.key, closed?.name)
+        when (val manual = closeManualTaken()) {
+            is com.scantrader.app.scan.ManualTakenCard.Closed.Saved ->
+                duplicateGuard.onOverlayClosed(manual.noted.key, manual.noted.name)
+            // Discarded manual confirmation: do not arm the still-in-frame guard for that card.
+            com.scantrader.app.scan.ManualTakenCard.Closed.Discarded -> Unit
+            null -> duplicateGuard.onOverlayClosed(closed?.key, closed?.name)
         }
         acceptedLock.clear()
         cancelSpeculative()
@@ -967,16 +968,19 @@ class ScanViewModel(private val app: ScanTraderApp) : ViewModel() {
     }
 
     /**
-     * The manual confirmation closed: the card saved there, otherwise the top
-     * candidate of the shot, becomes the last taken card. Never blocks the shot.
+     * The manual confirmation closed. Only a card saved there becomes the last
+     * taken card; a discarded confirmation leaves the previous last taken card.
+     * Never blocks the shot. Null when no manual confirmation was open.
      */
-    private fun noteManualTakenOnClose(): com.scantrader.app.scan.ManualTakenCard.Noted? {
-        val noted = app.scanSession.manualTaken.closeIfShown() ?: return null
-        consecutiveGuard.noteAccepted(noted.card, com.scantrader.app.scan.TakenBy.MANUAL)
-        com.scantrader.app.scan.ScanDebug.decision(
-            com.scantrader.app.scan.ManualTakenCard.logLine(noted.card),
-        )
-        return noted
+    private fun closeManualTaken(): com.scantrader.app.scan.ManualTakenCard.Closed? {
+        val closed = app.scanSession.manualTaken.closeIfShown() ?: return null
+        if (closed is com.scantrader.app.scan.ManualTakenCard.Closed.Saved) {
+            consecutiveGuard.noteAccepted(closed.noted.card, com.scantrader.app.scan.TakenBy.MANUAL)
+            com.scantrader.app.scan.ScanDebug.decision(
+                com.scantrader.app.scan.ManualTakenCard.logLine(closed.noted.card),
+            )
+        }
+        return closed
     }
 
     fun canAcceptAutoFrame(nowMs: Long = System.currentTimeMillis()): Boolean {
@@ -1025,7 +1029,6 @@ class ScanViewModel(private val app: ScanTraderApp) : ViewModel() {
                 // Manual path: requireMatch is false, so the consecutive-printing
                 // and autosave duplicate guards are not updated.
                 analyze(bitmap, requireMatch = false)
-                app.scanSession.manualTaken.noteTop(app.scanSession.candidates.firstOrNull())
                 val name = app.scanSession.candidates.firstOrNull()?.name
                 com.scantrader.app.scan.ScanDebug.d("manual: result ${name ?: "null"}")
                 noteManualConfirm()

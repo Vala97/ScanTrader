@@ -7,8 +7,10 @@ enum class TakenBy(val logValue: String) { AUTO("auto"), MANUAL("manual") }
 
 /**
  * A card taken by hand: the shutter, or the manual search after a failed shot.
- * It is never blocked by the "not twice in a row" rule, but it becomes the last
- * taken card, so the next auto-scan accept of the same printing is skipped.
+ * It is never blocked by the "not twice in a row" rule. Only a card actually
+ * saved from that confirmation becomes the last taken card, so the next
+ * auto-scan accept of the same printing is skipped. A confirmation closed
+ * without saving (discarded) changes nothing.
  */
 class ManualTakenCard {
     data class Noted(
@@ -18,9 +20,17 @@ class ManualTakenCard {
         val name: String?,
     )
 
+    /** Result of closing a manual confirmation. */
+    sealed class Closed {
+        /** Saved: [noted] is the card to remember as last taken. */
+        data class Saved(val noted: Noted) : Closed()
+
+        /** Closed without saving: the last taken card and the in-frame guard stay as they were. */
+        object Discarded : Closed()
+    }
+
     private var open = false
     private var shown = false
-    private var top: IdentifiedCard? = null
     private var saved: IdentifiedCard? = null
 
     val isOpen: Boolean get() = open
@@ -30,13 +40,7 @@ class ManualTakenCard {
         if (open) return
         open = true
         shown = false
-        top = null
         saved = null
-    }
-
-    /** Top candidate of the manual shot, kept even if the search later clears the results. */
-    fun noteTop(card: IdentifiedCard?) {
-        if (open && card != null) top = card
     }
 
     /** Confirmation is on screen. */
@@ -44,37 +48,40 @@ class ManualTakenCard {
         if (open) shown = true
     }
 
-    /** Card written by the confirmation: the version the user chose wins over the top candidate. */
+    /** Card written by the confirmation: the version the user chose. */
     fun noteSaved(card: IdentifiedCard) {
         if (open) saved = card
     }
 
     /**
-     * Confirmation closed after it was shown. Returns the card to remember as last
-     * taken, or null when nothing was recognized or saved. Closes the manual card.
+     * Confirmation closed after it was shown. Returns [Closed.Saved] when a card
+     * was saved there, [Closed.Discarded] when it was closed without saving, or
+     * null when no manual confirmation is open. Closes the manual card.
      * Before the confirmation is shown (for example the app resumes during the
      * capture) nothing is closed.
      */
-    fun closeIfShown(): Noted? {
+    fun closeIfShown(): Closed? {
         if (!open || !shown) return null
-        val card = saved ?: top
+        val card = saved
         open = false
         shown = false
-        top = null
         saved = null
-        return card?.let { Noted(it, it.identityKey(), it.name) }
+        return if (card != null) {
+            Closed.Saved(Noted(card, card.identityKey(), card.name))
+        } else {
+            Closed.Discarded
+        }
     }
 
     fun clear() {
         open = false
         shown = false
-        top = null
         saved = null
     }
 
     companion object {
         fun logLine(card: IdentifiedCard): String =
-            "manual: noted last printing set=${card.setCode} cn=${card.collectorNumber} " +
-                "lang=${card.printedLang ?: card.catalogLang} finish=${card.finish ?: "standard"}"
+            "manual: noted last printing set=" + card.setCode + " cn=" + card.collectorNumber +
+                " lang=" + (card.printedLang ?: card.catalogLang) + " finish=" + (card.finish ?: "standard")
     }
 }

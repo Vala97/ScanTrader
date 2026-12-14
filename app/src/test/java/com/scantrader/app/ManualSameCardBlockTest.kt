@@ -18,7 +18,8 @@ import org.junit.Test
  * Manual vs auto "not twice in a row": a manual shot is never blocked, but the
  * card taken by hand becomes the last taken card for the next auto-scan accept.
  * Mirrors ScanViewModel: auto accept notes the card, the manual confirmation
- * notes it when it closes, and closing arms the still-in-frame guard.
+ * notes it when it closes after a save, and that close arms the still-in-frame
+ * guard. A manual confirmation closed without saving changes nothing.
  */
 class ManualSameCardBlockTest {
     private fun card(
@@ -71,7 +72,6 @@ class ManualSameCardBlockTest {
                     sameAsLast = top != null && consecutive.sameAsLast(top),
                 ),
             )
-            manual.noteTop(top)
             manual.noteShown()
         }
 
@@ -85,14 +85,16 @@ class ManualSameCardBlockTest {
 
         /** Confirmation closes, then scanning resumes. */
         fun closeConfirm() {
-            val noted = manual.closeIfShown()
-            if (noted != null) {
-                consecutive.noteAccepted(noted.card, TakenBy.MANUAL)
-                duplicate.onOverlayClosed(noted.key, noted.name)
-            } else {
-                duplicate.onOverlayClosed(autoLockKey, autoLockName)
+            when (val closed = manual.closeIfShown()) {
+                is ManualTakenCard.Closed.Saved -> {
+                    consecutive.noteAccepted(closed.noted.card, TakenBy.MANUAL)
+                    duplicate.onOverlayClosed(closed.noted.key, closed.noted.name)
+                }
+                ManualTakenCard.Closed.Discarded -> Unit
+                null -> duplicate.onOverlayClosed(autoLockKey, autoLockName)
             }
             autoLockKey = null
+            autoLockName = null
         }
 
         fun removeAndPutBack() = duplicate.noteSceneChanged()
@@ -146,10 +148,48 @@ class ManualSameCardBlockTest {
     fun removedAndPutBackStaysBlockedForAuto() {
         val s = Scan()
         s.manualShot(a)
-        s.closeConfirm() // cancelled without saving: the top candidate counts
+        s.saveInConfirm(a)
+        s.closeConfirm()
         s.removeAndPutBack()
         assertTrue(s.duplicate.allowAutoSave(a.identityKey()))
         assertFalse(s.autoFrame(a))
+    }
+
+    @Test
+    fun discardedManualAThenAutoAIsAllowed() {
+        val s = Scan()
+        s.manualShot(a)
+        s.closeConfirm() // closed without saving
+        assertFalse(s.duplicate.holdingSameCard())
+        assertTrue(s.autoFrame(a))
+    }
+
+    @Test
+    fun discardedManualAfterSavedBKeepsBAsLast() {
+        val s = Scan()
+        s.manualShot(b)
+        s.saveInConfirm(b)
+        s.closeConfirm()
+        s.removeAndPutBack()
+        s.manualShot(a)
+        s.closeConfirm() // discarded
+        assertTrue(s.consecutive.sameAsLast(b))
+        assertEquals(TakenBy.MANUAL, s.consecutive.lastTakenBy)
+        assertFalse(s.autoFrame(b))
+        s.removeAndPutBack()
+        assertTrue(s.autoFrame(a))
+    }
+
+    @Test
+    fun discardedManualSearchKeepsLastTaken() {
+        val s = Scan()
+        s.manualShot(b)
+        s.saveInConfirm(b)
+        s.closeConfirm()
+        s.manualSearch()
+        s.closeConfirm() // nothing saved
+        s.removeAndPutBack()
+        assertFalse(s.autoFrame(b))
     }
 
     @Test
@@ -157,6 +197,7 @@ class ManualSameCardBlockTest {
         val s = Scan()
         val unknown = a.copy(catalogLang = null, printedLang = null)
         s.manualShot(unknown)
+        s.saveInConfirm(unknown)
         s.closeConfirm()
         assertFalse(s.consecutive.sameAsLast(unknown))
         assertFalse(s.autoFrame(unknown))
@@ -229,13 +270,16 @@ class ManualSameCardBlockTest {
     fun manualCardIsNotedOnlyAfterItsConfirmationWasShown() {
         val m = ManualTakenCard()
         m.begin()
-        m.noteTop(a)
         assertNull(m.closeIfShown())
         assertTrue(m.isOpen)
         m.noteShown()
-        assertEquals(a, m.closeIfShown()?.card)
+        m.noteSaved(a)
+        assertEquals(a, (m.closeIfShown() as? ManualTakenCard.Closed.Saved)?.noted?.card)
         assertFalse(m.isOpen)
         assertNull(m.closeIfShown())
+        m.begin()
+        m.noteShown()
+        assertEquals(ManualTakenCard.Closed.Discarded, m.closeIfShown())
     }
 
     @Test
