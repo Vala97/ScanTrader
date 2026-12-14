@@ -50,6 +50,13 @@ class ScanSession {
      * Not cleared by [resetResults], so the sheet still refuses autosave.
      */
     var manualConfirm: Boolean = false
+
+    /**
+     * Card taken by hand (shutter or manual search), shared by the scan and the
+     * confirm ViewModels. Noted as last taken when that confirmation closes
+     * after a save; a discarded confirmation does not count.
+     */
+    val manualTaken = ManualTakenCard()
     /**
      * Last framing: pinch zoom or the lens-picker preset, whichever the user left.
      * Restored after the camera binds again. Not cleared by [resetResults].
