@@ -2125,7 +2125,8 @@ class ScanViewModel(private val app: ScanTraderApp) : ViewModel() {
             com.scantrader.app.scan.ScanDebug.decision(
                 "decision ocr=${parsed.nameGuess.orEmpty()} candidate=${top?.name.orEmpty()} " +
                     "set=${top?.setCode.orEmpty()} cn=${top?.collectorNumber.orEmpty()} " +
-                    "reason=${gate.reason} autosave=${requireMatch && acceptAuto}",
+                    "reason=${gate.reason} autosave=${requireMatch && acceptAuto} " +
+                    "catalogMs=$catalogMs inflight=${app.catalog.lastInflight}",
             )
             com.scantrader.app.scan.ScanDebug.d(
                 "result candidates=${candidates.size} top=${top?.name} " +

@@ -3,6 +3,7 @@ package com.scantrader.app.network.scryfall
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlin.coroutines.coroutineContext
 import retrofit2.HttpException
 
 /** One in-flight Scryfall call at a time, spaced by [ScryfallGate]. */
@@ -143,35 +144,50 @@ class ScryfallClient(
         block: suspend () -> T,
     ): T {
         if (gate.coolingDown()) throw ScryfallBusyException()
-        return mutex.withLock {
-            if (gate.coolingDown()) throw ScryfallBusyException()
-            var attempt = 0
-            while (true) {
-                val wait = gate.millisUntilAllowed()
-                if (wait > 0) delay(wait)
-                gate.markStarted()
-                try {
-                    return@withLock block()
-                } catch (e: HttpException) {
-                    if (e.code() == 429 && !armScanCooldown) {
+        // The lookup's timeout counts from the HTTP request, not from standing in this queue.
+        val clock = coroutineContext[QueueWaitClock]
+        clock?.pause()
+        try {
+            return mutex.withLock { guardedLocked(armScanCooldown, clock, block) }
+        } finally {
+            clock?.resume()
+        }
+    }
+
+    private suspend fun <T> guardedLocked(
+        armScanCooldown: Boolean,
+        clock: QueueWaitClock?,
+        block: suspend () -> T,
+    ): T {
+        if (gate.coolingDown()) throw ScryfallBusyException()
+        var attempt = 0
+        while (true) {
+            val wait = gate.millisUntilAllowed()
+            if (wait > 0) delay(wait)
+            gate.markStarted()
+            clock?.resume()
+            try {
+                return block()
+            } catch (e: HttpException) {
+                // Back-off after a 429 is waiting, not working.
+                clock?.pause()
+                if (e.code() == 429 && !armScanCooldown) {
+                    throw ScryfallBusyException()
+                }
+                if (e.code() != 429 || attempt >= 2) {
+                    if (e.code() == 429) {
+                        gate.onRateLimited(e.response()?.headers()?.get("Retry-After"), attempt)
                         throw ScryfallBusyException()
                     }
-                    if (e.code() != 429 || attempt >= 2) {
-                        if (e.code() == 429) {
-                            gate.onRateLimited(e.response()?.headers()?.get("Retry-After"), attempt)
-                            throw ScryfallBusyException()
-                        }
-                        throw e
-                    }
-                    val backoff = gate.onRateLimited(
-                        e.response()?.headers()?.get("Retry-After"),
-                        attempt,
-                    )
-                    attempt++
-                    delay(backoff)
+                    throw e
                 }
+                val backoff = gate.onRateLimited(
+                    e.response()?.headers()?.get("Retry-After"),
+                    attempt,
+                )
+                attempt++
+                delay(backoff)
             }
-            error("unreachable")
         }
     }
 }

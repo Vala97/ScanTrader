@@ -38,6 +38,21 @@ class CatalogLookup(
     var lastFailure: CatalogFailureReason? = null
         private set
 
+    /** Whether the last [identify] found a lookup running: `none`, `other` (another card) or `same` (joined). */
+    @Volatile
+    var lastInflight: String = "none"
+        private set
+
+    private val inFlight = InFlightRegistry<Outcome>()
+
+    private class Outcome(val hits: List<IdentifiedCard>, val failure: CatalogFailureReason?)
+
+    /** Failure reason a lookup leaves behind without throwing (timeout). One per lookup, never shared. */
+    private class LookupTrace {
+        @Volatile
+        var failure: CatalogFailureReason? = null
+    }
+
     /**
      * @param retryOnBusy Magic only: after a Scryfall 429 wait out the cooldown and try again
      * (twice at most) instead of throwing at once. Auto-scan leaves this off: it already holds
@@ -51,13 +66,44 @@ class CatalogLookup(
     ): List<IdentifiedCard> {
         lastFailure = null
         val queryName = manualQuery?.trim()?.takeIf { it.isNotBlank() } ?: parsed.nameGuess
+        val key = LookupIdentity.key(game.name, queryName, parsed.collectorNumber, parsed.setCode)
+        val askedAt = System.currentTimeMillis()
+        // The same card is looked up once at a time. A frame that asks again while the first lookup is
+        // still running waits for it and shares the answer instead of queueing the same calls on Scryfall.
+        val run = inFlight.run(key) { others ->
+            runIdentify(game, parsed, manualQuery, retryOnBusy, queryName, if (others > 0) "other" else "none")
+        }
+        val outcome = run.value
+        lastFailure = outcome.failure
+        lastInflight = if (run.joined) "same" else if (run.othersAtStart > 0) "other" else "none"
+        if (run.joined) {
+            val waited = System.currentTimeMillis() - askedAt
+            if (outcome.hits.isEmpty() && game != Game.OTHER) {
+                noteFailure(game, outcome.failure ?: CatalogFailureReason.EMPTY, parsed, queryName, waited, "same")
+            } else {
+                com.scantrader.app.scan.ScanDebug.d("catalog joined in-flight lookup waited=${waited}ms hits=${outcome.hits.size}")
+            }
+        }
+        return outcome.hits
+    }
+
+    private suspend fun runIdentify(
+        game: Game,
+        parsed: ParsedCardText,
+        manualQuery: String?,
+        retryOnBusy: Boolean,
+        queryName: String?,
+        inflight: String,
+    ): Outcome {
+        val trace = LookupTrace()
+        val startedAt = System.currentTimeMillis()
         val raw = try {
             when (game) {
                 Game.MTG ->
                     if (retryOnBusy) {
-                        CooldownRetry.run(remainingMs = scryfall::cooldownRemainingMs) { lookupMtg(parsed, queryName) }
+                        CooldownRetry.run(remainingMs = scryfall::cooldownRemainingMs) { lookupMtg(parsed, queryName, trace) }
                     } else {
-                        lookupMtg(parsed, queryName)
+                        lookupMtg(parsed, queryName, trace)
                     }
                 Game.POKEMON -> lookupPokemon(parsed, queryName)
                 Game.RIFTBOUND -> riftbound?.identify(parsed, manualQuery).orEmpty()
@@ -67,25 +113,36 @@ class CatalogLookup(
         } catch (c: CancellationException) {
             throw c
         } catch (t: Throwable) {
-            noteFailure(game, CatalogFailures.classify(t), parsed, queryName)
+            noteFailure(game, CatalogFailures.classify(t), parsed, queryName, System.currentTimeMillis() - startedAt, inflight)
             throw t
         }
         val hits = raw.distinctBy { it.scryfallId ?: "${it.imageUrl}-${it.setCode}-${it.collectorNumber}-${it.name}" }
             .take(12)
         if (hits.isEmpty() && game != Game.OTHER) {
-            noteFailure(game, lastFailure ?: CatalogFailureReason.EMPTY, parsed, queryName)
+            val reason = trace.failure ?: CatalogFailureReason.EMPTY
+            noteFailure(game, reason, parsed, queryName, System.currentTimeMillis() - startedAt, inflight)
+            return Outcome(hits, reason)
         }
-        return hits
+        return Outcome(hits, null)
     }
 
     /** Remembers the reason and writes the always-on `ScanTrader` decision line. */
-    private fun noteFailure(game: Game, reason: CatalogFailureReason, parsed: ParsedCardText, name: String?) {
+    private fun noteFailure(
+        game: Game,
+        reason: CatalogFailureReason,
+        parsed: ParsedCardText,
+        name: String?,
+        elapsedMs: Long,
+        inflight: String,
+    ) {
         lastFailure = reason
         com.scantrader.app.scan.ScanDebug.decision(
             CatalogFailures.logLine(
                 game = game.name,
                 reason = reason,
                 detail = "name=\"${name.orEmpty().take(40)}\" cn=${parsed.collectorNumber ?: "-"} set=${parsed.setCode ?: "-"}",
+                elapsedMs = elapsedMs,
+                inflight = inflight,
             ),
         )
     }
@@ -108,7 +165,7 @@ class CatalogLookup(
         MtgPrintings.searchUserQuery(scryfall, userQuery, current)
     }
 
-    private suspend fun lookupMtg(parsed: ParsedCardText, name: String?): List<IdentifiedCard> {
+    private suspend fun lookupMtg(parsed: ParsedCardText, name: String?, trace: LookupTrace): List<IdentifiedCard> {
         val rawSets = OcrParser.setCodeCandidates(parsed.setCode)
             .filter { code -> code.any { it.isLetter() } && code.count { it.isDigit() } < 3 }
             .take(2)
@@ -170,7 +227,7 @@ class CatalogLookup(
                     return second
                 }
             }
-            if (timedOut) lastFailure = CatalogFailureReason.TIMEOUT
+            if (timedOut) trace.failure = CatalogFailureReason.TIMEOUT
             return emptyList()
         }
         rememberSets(Game.MTG, hits)

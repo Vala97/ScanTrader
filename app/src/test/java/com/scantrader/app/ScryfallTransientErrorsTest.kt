@@ -140,8 +140,8 @@ class CatalogFailuresTest {
 
     @Test
     fun logLineNamesTheReason() {
-        val line = CatalogFailures.logLine("MTG", CatalogFailureReason.TIMEOUT, "name=\"X\"")
-        assertEquals("catalog: no result game=MTG reason=timeout name=\"X\"", line)
+        val line = CatalogFailures.logLine("MTG", CatalogFailureReason.TIMEOUT, "name=\"X\"", elapsedMs = 4012, inflight = "none")
+        assertEquals("catalog: no result game=MTG reason=timeout ms=4012 inflight=none name=\"X\"", line)
     }
 
     private fun http(code: Int) =
