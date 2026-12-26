@@ -5,6 +5,8 @@ Il formato segue [Keep a Changelog](https://keepachangelog.com/it-IT/1.1.0/).
 
 ## [Non rilasciato]
 
+## [0.9] - 2026-12-26
+
 ### Corretto
 - Scatto manuale e auto-scan: una carta salvata dallo scatto manuale (anche se scelta con la ricerca manuale dopo uno scatto non riuscito) ora conta come ultima carta presa. Se la conferma manuale viene chiusa senza salvare (carta scartata), non conta: resta come ultima presa la carta di prima, e la carta scartata non attiva nemmeno il blocco «stessa carta ancora inquadrata». Con l'auto-scan acceso, se subito dopo è inquadrata la stessa identica carta, l'auto-scan non la riprende più; prima la salvava di nuovo appena chiusa la conferma manuale. Lo scatto manuale non viene mai bloccato: premendo il pulsante si può prendere la stessa carta più volte di fila. Vale «due volte di seguito»: dopo una carta diversa, la stessa può tornare. Un'altra lingua o un'altra versione conta come carta nuova; foil e non foil della stessa stampa contano come la stessa carta. Anche accendere o spegnere l'auto-scan non cancella più la memoria dell'ultima carta presa. Il blocco continua ad applicarsi solo all'auto-scan.
 - Il log `ScanTrader` scrive `manual: noted last printing set=… cn=… lang=… finish=…` quando una carta presa a mano diventa l'ultima presa, e la riga `autosave: skipped (same printing as last accepted …)` indica chi aveva preso l'ultima carta (`last=manual|auto`).
