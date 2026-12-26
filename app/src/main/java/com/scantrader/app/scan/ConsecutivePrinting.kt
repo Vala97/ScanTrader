@@ -38,16 +38,24 @@ data class PrintingIdentity(
 class ConsecutivePrintingGuard {
     private var last: PrintingIdentity? = null
 
+    /** Who took the last card, auto-scan or manual. Null before the first one. */
+    var lastTakenBy: TakenBy? = null
+        private set
+
     fun sameAsLast(card: IdentifiedCard): Boolean {
         val id = PrintingIdentity.from(card) ?: return false
         return id == last
     }
 
-    fun noteAccepted(card: IdentifiedCard) {
-        PrintingIdentity.from(card)?.let { last = it }
+    fun noteAccepted(card: IdentifiedCard, by: TakenBy = TakenBy.AUTO) {
+        PrintingIdentity.from(card)?.let {
+            last = it
+            lastTakenBy = by
+        }
     }
 
     fun clear() {
         last = null
+        lastTakenBy = null
     }
 }

@@ -129,6 +129,7 @@ fun AppNav() {
                     onBack = { nav.popBackStack() },
                     onCaptured = { showConfirm = true },
                     onManualSearch = {
+                        vm.noteManualSearch()
                         app.scanSession.resetResults()
                         showConfirm = true
                     },
