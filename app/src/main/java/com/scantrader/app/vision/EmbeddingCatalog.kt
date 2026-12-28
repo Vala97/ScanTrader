@@ -1,5 +1,6 @@
 package com.scantrader.app.vision
 
+import java.io.ByteArrayOutputStream
 import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.io.File
@@ -10,15 +11,50 @@ import kotlin.math.min
 import kotlin.math.sqrt
 
 /**
+ * Card data stored next to a gallery id, so the gallery can propose the card
+ * without asking Scryfall or TCGdex. English name only.
+ */
+data class CardMeta(
+    val name: String,
+    val setCode: String,
+    val setName: String,
+    val collectorNumber: String,
+    val imageUrl: String,
+)
+
+/**
  * On-device nearest-neighbour gallery of L2-normalised Milo embeddings.
  * Packed as `.stcat` for fast reload after the first NPZ conversion.
+ *
+ * `.stcat` stays version 1. A catalog may carry an optional metadata block
+ * after the ids (see [GalleryMetadata]). Readers that stop after the ids,
+ * including every app already installed, ignore it.
  */
 class EmbeddingCatalog private constructor(
     val cardIds: Array<String>,
     private val embeddings: FloatArray,
     val dim: Int,
+    private val metadata: GalleryMetadata? = null,
 ) {
     val size: Int get() = cardIds.size
+
+    /** True when at least one id has metadata. */
+    val hasMetadata: Boolean get() = metadata != null && metadata.presentCount > 0
+
+    private val indexById: HashMap<String, Int> by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        val map = HashMap<String, Int>(cardIds.size * 2)
+        for (i in cardIds.indices) map.putIfAbsent(cardIds[i], i)
+        map
+    }
+
+    /** Metadata for [cardId], or null when the catalog has none for it. */
+    fun metadataFor(cardId: String): CardMeta? {
+        val meta = metadata ?: return null
+        val index = indexById[cardId] ?: return null
+        return meta.get(index)
+    }
+
+    internal fun metadataAt(index: Int): CardMeta? = metadata?.get(index)
 
     data class Hit(val cardId: String, val score: Float)
 
@@ -69,6 +105,10 @@ class EmbeddingCatalog private constructor(
                 out.writeShort(bytes.size)
                 out.write(bytes)
             }
+            val meta = metadata
+            if (meta != null && meta.presentCount > 0) {
+                out.write(meta.encode(size))
+            }
         }
     }
 
@@ -78,23 +118,40 @@ class EmbeddingCatalog private constructor(
         private const val VERSION = 1
         const val EMBED_DIM = 128
 
-        fun create(ids: Array<String>, embeddings: FloatArray, dim: Int): EmbeddingCatalog =
-            EmbeddingCatalog(ids, embeddings, dim)
+        /** Optional arrays in a Magic `.npz`, in [CardMeta] field order. */
+        internal val NPZ_META_ENTRIES = listOf(
+            "meta_names.npy",
+            "meta_sets.npy",
+            "meta_set_names.npy",
+            "meta_numbers.npy",
+            "meta_images.npy",
+        )
+
+        fun create(
+            ids: Array<String>,
+            embeddings: FloatArray,
+            dim: Int,
+            metadata: List<CardMeta?>? = null,
+        ): EmbeddingCatalog =
+            EmbeddingCatalog(ids, embeddings, dim, metadata?.let { GalleryMetadata.fromList(it, ids.size) })
 
         /**
          * One gallery from several catalogs of the same dimension.
          * Later catalogs override the same card id. A different dimension is skipped.
+         * Metadata follows the catalog that wins the id.
          */
         fun combine(parts: List<EmbeddingCatalog>): EmbeddingCatalog? {
             val usable = parts.filter { it.size > 0 && it.dim > 0 }
             if (usable.isEmpty()) return null
             val dim = usable.first().dim
             val byId = LinkedHashMap<String, FloatArray>()
+            val metaById = HashMap<String, CardMeta?>()
             for (cat in usable) {
                 if (cat.dim != dim) continue
                 for (i in cat.cardIds.indices) {
                     val from = i * dim
                     byId[cat.cardIds[i]] = cat.embeddings.copyOfRange(from, from + dim)
+                    metaById[cat.cardIds[i]] = cat.metadataAt(i)
                 }
             }
             if (byId.isEmpty()) return null
@@ -105,7 +162,9 @@ class EmbeddingCatalog private constructor(
                 System.arraycopy(vec, 0, flat, offset, dim)
                 offset += dim
             }
-            return EmbeddingCatalog(ids, flat, dim)
+            val metas = ids.map { metaById[it] }
+            val meta = if (metas.any { it != null }) GalleryMetadata.fromList(metas, ids.size) else null
+            return EmbeddingCatalog(ids, flat, dim, meta)
         }
 
         fun fromNpz(npzFile: File): EmbeddingCatalog {
@@ -120,8 +179,40 @@ class EmbeddingCatalog private constructor(
                     "embeddings rows ${matrix.rows} != ids ${ids.size}"
                 }
                 require(matrix.cols == EMBED_DIM) { "Expected dim $EMBED_DIM, got ${matrix.cols}" }
-                return EmbeddingCatalog(ids, matrix.data, matrix.cols)
+                val meta = readNpzMetadata(zip, ids.size)
+                return EmbeddingCatalog(ids, matrix.data, matrix.cols, meta)
             }
+        }
+
+        /** Missing, partial, or mismatched metadata arrays leave the gallery without metadata. */
+        private fun readNpzMetadata(zip: ZipFile, count: Int): GalleryMetadata? = try {
+            val entries = NPZ_META_ENTRIES.map { zip.getEntry(it) }
+            if (entries.any { it == null }) {
+                null
+            } else {
+                val columns = entries.map { entry ->
+                    zip.getInputStream(entry).use { NpyReader.readUnicode1D(it) }
+                }
+                if (columns.any { it.size != count }) {
+                    null
+                } else {
+                    GalleryMetadata.fromList(
+                        List(count) { i ->
+                            CardMeta(
+                                name = columns[0][i],
+                                setCode = columns[1][i],
+                                setName = columns[2][i],
+                                collectorNumber = columns[3][i],
+                                imageUrl = columns[4][i],
+                            )
+                        },
+                        count,
+                    )
+                }
+            }
+        } catch (t: Throwable) {
+            if (t is OutOfMemoryError) throw t
+            null
         }
 
         fun load(file: File): EmbeddingCatalog {
@@ -144,8 +235,38 @@ class EmbeddingCatalog private constructor(
                     input.readFully(bytes)
                     bytes.toString(Charsets.UTF_8)
                 }
-                return EmbeddingCatalog(ids, embeddings, dim)
+                val metadata = readTrailingMetadata(input, count)
+                return EmbeddingCatalog(ids, embeddings, dim, metadata)
             }
+        }
+
+        /**
+         * Optional block after the ids. Anything missing, truncated, or malformed
+         * means "no metadata": the ids and embeddings are still used.
+         */
+        private fun readTrailingMetadata(input: DataInputStream, count: Int): GalleryMetadata? = try {
+            val marker = ByteArray(GalleryMetadata.MARKER.size)
+            input.readFully(marker)
+            if (!marker.contentEquals(GalleryMetadata.MARKER)) {
+                null
+            } else {
+                val blockCount = input.readInt()
+                if (blockCount != count) {
+                    null
+                } else {
+                    val blob = ByteArrayOutputStream()
+                    val buffer = ByteArray(64 * 1024)
+                    while (true) {
+                        val n = input.read(buffer)
+                        if (n < 0) break
+                        blob.write(buffer, 0, n)
+                    }
+                    GalleryMetadata.decode(blob.toByteArray(), count)
+                }
+            }
+        } catch (t: Throwable) {
+            if (t is OutOfMemoryError) throw t
+            null
         }
 
         fun l2Normalize(vector: FloatArray): FloatArray {
@@ -153,6 +274,132 @@ class EmbeddingCatalog private constructor(
             for (v in vector) sum += v * v
             val inv = if (sum > 0f) 1f / sqrt(sum) else 0f
             return FloatArray(vector.size) { i -> vector[i] * inv }
+        }
+    }
+}
+
+/**
+ * Metadata block, appended to a version 1 `.stcat` after the ids:
+ *
+ *     "META1" (5 ASCII bytes), int32 count (== catalog count),
+ *     then count records, one per id in the same order:
+ *       byte present (0 = no metadata for this id, 1 = five strings follow),
+ *       if present: name, set, set name, collector number, image URL,
+ *       each as uint16 UTF-8 byte length + bytes.
+ *
+ * Kept packed (UTF-8 bytes + offsets) so a 114k-card Magic gallery does not
+ * hold five String objects per card; strings are built on lookup.
+ */
+internal class GalleryMetadata private constructor(
+    private val blob: ByteArray,
+    private val starts: IntArray,
+    private val ends: IntArray,
+    val presentCount: Int,
+) {
+    fun get(index: Int): CardMeta? {
+        if (index < 0 || index >= starts.size) return null
+        val start = starts[index]
+        if (start < 0) return null
+        return try {
+            var p = start
+            val fields = Array(5) { "" }
+            for (f in 0 until 5) {
+                val len = ((blob[p].toInt() and 0xff) shl 8) or (blob[p + 1].toInt() and 0xff)
+                p += 2
+                fields[f] = String(blob, p, len, Charsets.UTF_8)
+                p += len
+            }
+            if (p > ends[index] || fields[0].isBlank()) {
+                null
+            } else {
+                CardMeta(fields[0], fields[1], fields[2], fields[3], fields[4])
+            }
+        } catch (t: RuntimeException) {
+            null
+        }
+    }
+
+    fun encode(count: Int): ByteArray {
+        val out = ByteArrayOutputStream(blob.size + count + 16)
+        out.write(MARKER)
+        out.write((count ushr 24) and 0xff)
+        out.write((count ushr 16) and 0xff)
+        out.write((count ushr 8) and 0xff)
+        out.write(count and 0xff)
+        for (i in 0 until count) {
+            val start = if (i < starts.size) starts[i] else -1
+            if (start < 0) {
+                out.write(0)
+            } else {
+                out.write(1)
+                out.write(blob, start, ends[i] - start)
+            }
+        }
+        return out.toByteArray()
+    }
+
+    companion object {
+        val MARKER = "META1".toByteArray(Charsets.US_ASCII)
+
+        private fun writeField(out: ByteArrayOutputStream, value: String): Boolean {
+            val bytes = value.toByteArray(Charsets.UTF_8)
+            if (bytes.size > 65535) return false
+            out.write((bytes.size ushr 8) and 0xff)
+            out.write(bytes.size and 0xff)
+            out.write(bytes)
+            return true
+        }
+
+        fun fromList(items: List<CardMeta?>, count: Int): GalleryMetadata? {
+            if (items.size != count) return null
+            val blob = ByteArrayOutputStream()
+            val starts = IntArray(count) { -1 }
+            val ends = IntArray(count)
+            var present = 0
+            for (i in 0 until count) {
+                val item = items[i] ?: continue
+                if (item.name.isBlank()) continue
+                val fields = listOf(item.name, item.setCode, item.setName, item.collectorNumber, item.imageUrl)
+                if (fields.any { it.toByteArray(Charsets.UTF_8).size > 65535 }) continue
+                val start = blob.size()
+                for (field in fields) writeField(blob, field)
+                starts[i] = start
+                ends[i] = blob.size()
+                present++
+            }
+            if (present == 0) return null
+            return GalleryMetadata(blob.toByteArray(), starts, ends, present)
+        }
+
+        /** Decode the bytes after marker and count. Null when truncated or malformed. */
+        fun decode(data: ByteArray, count: Int): GalleryMetadata? {
+            val starts = IntArray(count) { -1 }
+            val ends = IntArray(count)
+            val blob = ByteArrayOutputStream()
+            var p = 0
+            var present = 0
+            for (i in 0 until count) {
+                if (p >= data.size) return null
+                val flag = data[p].toInt() and 0xff
+                p++
+                if (flag == 0) continue
+                if (flag != 1) return null
+                starts[i] = blob.size()
+                for (f in 0 until 5) {
+                    if (p + 2 > data.size) return null
+                    val len = ((data[p].toInt() and 0xff) shl 8) or (data[p + 1].toInt() and 0xff)
+                    p += 2
+                    if (p + len > data.size) return null
+                    blob.write(len ushr 8)
+                    blob.write(len and 0xff)
+                    blob.write(data, p, len)
+                    p += len
+                }
+                ends[i] = blob.size()
+                present++
+            }
+            if (present == 0) return null
+            return GalleryMetadata(blob.toByteArray(), starts, ends, present)
         }
     }
 }

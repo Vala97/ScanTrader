@@ -84,11 +84,21 @@ class GalleryMatcher(
         if (ranked.isEmpty()) return emptyList()
         val hydrated = withTimeoutOrNull(hydrateTimeoutMs) {
             coroutineScope {
+                val catalog = pack.catalogOrNull(game)
                 ranked.map { (id, score) ->
                     async(Dispatchers.IO) {
+                        val meta = catalog?.metadataFor(id)
                         when (game) {
-                            Game.MTG -> hydrateMtg(id, score, parsed, printedLang)
-                            Game.POKEMON -> hydratePokemon(id, score, parsed)
+                            Game.MTG -> if (meta != null) {
+                                fromMtgMetadata(id, meta, score, parsed, printedLang)
+                            } else {
+                                hydrateMtg(id, score, parsed, printedLang)
+                            }
+                            Game.POKEMON -> if (meta != null) {
+                                fromPokemonMetadata(id, meta, score, parsed)
+                            } else {
+                                hydratePokemon(id, score, parsed)
+                            }
                             Game.ONE_PIECE, Game.DRAGON_BALL, Game.YUGIOH, Game.UNION_ARENA ->
                                 ctFromId(game, id, score, parsed)
                             Game.RIFTBOUND, Game.OTHER -> null
@@ -199,6 +209,84 @@ class GalleryMatcher(
             ctBlueprintId = bp,
             rarity = f[7].takeIf { it.isNotBlank() },
             catalogLang = "en",
+        )
+    }
+
+    /**
+     * Card built from the catalog metadata, no Scryfall call for the id itself.
+     * The printed title in the scan language is still asked only when the English
+     * name does not match the OCR title, within [LOCALIZED_TITLE_TIMEOUT_MS];
+     * offline or slow, the English name stays.
+     */
+    private suspend fun fromMtgMetadata(
+        id: String,
+        meta: CardMeta,
+        score: Float,
+        parsed: ParsedCardText,
+        printedLang: String?,
+    ): IdentifiedCard {
+        val base = IdentifiedCard(
+            game = Game.MTG,
+            name = meta.name,
+            setCode = meta.setCode,
+            setName = meta.setName,
+            collectorNumber = meta.collectorNumber,
+            scryfallId = id,
+            catalogName = meta.name.takeIf { it.isNotBlank() },
+            catalogLang = "en",
+            imageUrl = meta.imageUrl.takeIf { it.isNotBlank() },
+            visualScore = score.coerceIn(0f, 1f),
+            galleryScore = score.coerceIn(0f, 1f),
+        )
+        val withOcr = base.copy(ocrScore = MatchFusion.ocrAgreement(base, parsed))
+        if (MatchFusion.titleMatches(meta.name, parsed.nameGuess)) return withOcr
+        val lang = when {
+            printedLang.isNullOrBlank() -> null
+            !printedLang.equals("en", ignoreCase = true) -> printedLang
+            else -> "it"
+        } ?: return withOcr
+        if (meta.setCode.isBlank() || meta.collectorNumber.isBlank()) return withOcr
+        val localized = withTimeoutOrNull(LOCALIZED_TITLE_TIMEOUT_MS) {
+            runCatching {
+                scryfall.cardBySetNumberLang(meta.setCode, meta.collectorNumber, lang)
+            }.onFailure {
+                if (it is CancellationException) throw it
+                com.scantrader.app.scan.ScanDebug.w(
+                    "gallery: printed $lang ${meta.setCode}/${meta.collectorNumber} failed",
+                    it,
+                )
+            }.getOrNull()
+        } ?: return withOcr
+        val title = localized.localizedPrintedName() ?: return withOcr
+        val displayName = if (MatchFusion.titleMatches(title, parsed.nameGuess)) title else meta.name
+        return withOcr.copy(
+            name = displayName,
+            printedName = title,
+            printedLang = lang,
+        )
+    }
+
+    /** Card built from the catalog metadata, no TCGdex call. */
+    private fun fromPokemonMetadata(
+        id: String,
+        meta: CardMeta,
+        score: Float,
+        parsed: ParsedCardText,
+    ): IdentifiedCard {
+        val stub = IdentifiedCard(
+            game = Game.POKEMON,
+            name = meta.name,
+            setCode = meta.setCode.ifBlank { id.substringBefore('-') },
+            setName = meta.setName,
+            collectorNumber = meta.collectorNumber.ifBlank { id.substringAfter('-', "") },
+            tcgdexId = id,
+            catalogName = meta.name.takeIf { it.isNotBlank() },
+            catalogLang = "en",
+            imageUrl = meta.imageUrl.takeIf { it.isNotBlank() },
+        )
+        return stub.copy(
+            visualScore = score.coerceIn(0f, 1f),
+            ocrScore = MatchFusion.ocrAgreement(stub, parsed),
         )
     }
 
@@ -376,6 +464,9 @@ class GalleryMatcher(
     companion object {
         /** Below this cosine, treat as non-match noise. */
         const val MIN_SCORE = 0.55f
+
+        /** Budget for the optional printed-title lookup when the card comes from catalog metadata. */
+        const val LOCALIZED_TITLE_TIMEOUT_MS = 1_200L
     }
 }
 

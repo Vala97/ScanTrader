@@ -30,6 +30,8 @@ import requests
 from PIL import Image
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import gallery_metadata  # noqa: E402
 PUBLISH = ROOT / "tools" / "publish_stcat" / "publish_stcat.py"
 sys.path.insert(0, str(PUBLISH.parent))
 from publish_stcat import index_matches_catalog  # noqa: E402
@@ -220,7 +222,12 @@ def read_stcat(path: Path) -> tuple[list[str], np.ndarray]:
     return ids, flat.reshape(count, dim)
 
 
-def write_stcat(path: Path, ids: list[str], embeddings: np.ndarray) -> None:
+def write_stcat(
+    path: Path,
+    ids: list[str],
+    embeddings: np.ndarray,
+    metadata: list[dict | None] | None = None,
+) -> None:
     if embeddings.dtype != np.float32 or embeddings.shape != (len(ids), EMBED_DIM):
         raise SystemExit(f"bad embedding block {embeddings.shape}")
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -237,6 +244,32 @@ def write_stcat(path: Path, ids: list[str], embeddings: np.ndarray) -> None:
                 raise SystemExit(f"id too long: {card_id}")
             f.write(struct.pack(">H", len(raw)))
             f.write(raw)
+        # Version stays 1. Metadata, when enabled, is appended after the ids.
+        if metadata is not None:
+            f.write(gallery_metadata.encode_block(metadata, len(ids)))
+
+
+def pokemon_metadata_rows(
+    ids: list[str],
+    cards: list[dict],
+    details: list[dict],
+) -> list[dict | None]:
+    """One metadata row per id, from the TCGdex card list and set names."""
+    set_names = {
+        str(item.get("id") or ""): str(item.get("name") or "").strip()
+        for item in details
+        if isinstance(item, dict) and item.get("id")
+    }
+    by_id = {
+        str(card.get("id") or ""): card
+        for card in cards
+        if isinstance(card, dict) and card.get("id")
+    }
+    rows: list[dict | None] = []
+    for cid in ids:
+        card = by_id.get(cid)
+        rows.append(gallery_metadata.pokemon_row(card, set_names) if card else None)
+    return rows
 
 
 def get_json(session: requests.Session, url: str) -> dict | list:
@@ -446,6 +479,11 @@ def main() -> int:
     )
     parser.add_argument("--index", default=INDEX_URL)
     parser.add_argument("--result", type=Path, default=None, help="Where to write update-result.json")
+    parser.add_argument(
+        "--with-metadata",
+        action="store_true",
+        help="Append gallery metadata after the ids (off until the app release; see tools/gallery_metadata.py)",
+    )
     args = parser.parse_args()
 
     def write_result(payload: dict) -> None:
@@ -581,7 +619,12 @@ def main() -> int:
     else:
         ids = list(old_ids)
         vectors = old_vectors
-    write_stcat(args.out, ids, vectors)
+    metadata = None
+    if gallery_metadata.metadata_enabled(args.with_metadata):
+        metadata = pokemon_metadata_rows(ids, cards if isinstance(cards, list) else [], details)
+        missing_meta = sum(1 for row in metadata if row is None)
+        log(f"Metadata enabled: {len(metadata) - missing_meta}/{len(metadata)} cards with name")
+    write_stcat(args.out, ids, vectors, metadata)
     try:
         validate_saved_stcat(args.out, len(old_ids))
         check_ids, check_vectors = read_stcat(args.out)
