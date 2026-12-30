@@ -23,6 +23,9 @@ import sys
 import time
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import gallery_metadata  # noqa: E402
+
 import numpy as np
 import requests
 from PIL import Image
@@ -88,7 +91,12 @@ def l2_normalize(v: np.ndarray) -> np.ndarray:
     return (v / n).astype(np.float32)
 
 
-def write_stcat(path: Path, ids: list[str], embeddings: np.ndarray) -> None:
+def write_stcat(
+    path: Path,
+    ids: list[str],
+    embeddings: np.ndarray,
+    metadata: list[dict | None] | None = None,
+) -> None:
     assert embeddings.dtype == np.float32
     assert embeddings.ndim == 2 and embeddings.shape[1] == EMBED_DIM
     assert len(ids) == embeddings.shape[0]
@@ -107,6 +115,9 @@ def write_stcat(path: Path, ids: list[str], embeddings: np.ndarray) -> None:
                 raise ValueError(f"id too long: {card_id}")
             f.write(struct.pack(">H", len(raw)))
             f.write(raw)
+        # Version stays 1. Metadata, when enabled, is appended after the ids.
+        if metadata is not None:
+            f.write(gallery_metadata.encode_block(metadata, len(ids)))
     log(f"Wrote {path} ({len(ids)} cards, {path.stat().st_size / 1e6:.1f} MB)")
 
 
@@ -123,6 +134,11 @@ def main() -> int:
     )
     ap.add_argument("--limit", type=int, default=0, help="Max cards (0 = all)")
     ap.add_argument("--sleep", type=float, default=0.05, help="Delay between image downloads")
+    ap.add_argument(
+        "--with-metadata",
+        action="store_true",
+        help="Append gallery metadata after the ids (off by default; see tools/gallery_metadata.py)",
+    )
     args = ap.parse_args()
 
     try:
@@ -150,6 +166,7 @@ def main() -> int:
     input_name = sess.get_inputs()[0].name
 
     ids: list[str] = []
+    kept_cards: list[dict] = []
     vectors: list[np.ndarray] = []
     t0 = time.time()
     for i, card in enumerate(cards):
@@ -182,6 +199,7 @@ def main() -> int:
                 log(f"  skip {cid}: dim {vec.shape}")
                 continue
             ids.append(cid)
+            kept_cards.append(card)
             vectors.append(l2_normalize(vec))
         except Exception as e:
             log(f"  skip {cid}: {e}")
@@ -195,7 +213,23 @@ def main() -> int:
         return 1
 
     emb = np.stack(vectors, axis=0).astype(np.float32)
-    write_stcat(args.out, ids, emb)
+    metadata = None
+    if gallery_metadata.metadata_enabled(args.with_metadata):
+        set_names: dict[str, str] = {}
+        try:
+            r = session.get(f"{TCGDEX}/sets", timeout=120)
+            r.raise_for_status()
+            for item in r.json():
+                if isinstance(item, dict) and item.get("id"):
+                    set_names[str(item["id"])] = str(item.get("name") or "").strip()
+        except Exception as e:  # set names are optional
+            log(f"  warn set names: {e}")
+        by_id = {c["id"]: c for c in kept_cards}
+        metadata = [
+            gallery_metadata.pokemon_row(by_id[cid], set_names) if cid in by_id else None
+            for cid in ids
+        ]
+    write_stcat(args.out, ids, emb, metadata)
     return 0
 
 

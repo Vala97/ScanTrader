@@ -2819,8 +2819,17 @@ class ConfirmViewModel(private val app: ScanTraderApp) : ViewModel() {
         language: CardLanguage,
         condition: CardCondition,
         foil: Boolean,
-    ): IdentifiedCard = com.scantrader.app.data.catalog.MarketPrice.propose(
-        card = card,
+    ): IdentifiedCard {
+        // A card built from gallery metadata has no Pokémon Cardmarket price and no
+        // Magic finish. The confirm screen asks for the price after showing the card,
+        // so the missing details are fetched here, off the recognition path.
+        val detailed = if (app.galleryMatcher.needsDetails(card)) {
+            app.galleryMatcher.enrichDetails(card)
+        } else {
+            card
+        }
+        return com.scantrader.app.data.catalog.MarketPrice.propose(
+        card = detailed,
         language = language,
         condition = condition,
         foil = foil,
@@ -2830,8 +2839,9 @@ class ConfirmViewModel(private val app: ScanTraderApp) : ViewModel() {
         englishScryfallId = { set, number ->
             runCatching { app.scryfall.cardBySetAndNumber(set, number).id }.getOrNull()
         },
-        mtgSource = if (card.game == Game.MTG) app.prefs.priceSource(Game.MTG) else com.scantrader.app.data.catalog.PriceSource.AUTO,
+        mtgSource = if (detailed.game == Game.MTG) app.prefs.priceSource(Game.MTG) else com.scantrader.app.data.catalog.PriceSource.AUTO,
     )
+    }
 
     fun setCondition(condition: CardCondition) {
         app.scanSession.condition = condition
@@ -2852,8 +2862,10 @@ class ConfirmViewModel(private val app: ScanTraderApp) : ViewModel() {
         viewModelScope.launch {
             saving.value = true
             try {
-                val rowId = app.repository.saveCard(collectionId, card, quantity, language, condition, foil)
-                app.tracker.cardSaved(card, quantity, language, condition, foil, rowId) // al DLS Tracker, poi Cardtrader
+                // Details fetched while the card was shown; saving never waits for the network.
+                val stored = app.galleryMatcher.cachedDetails(card) ?: card
+                val rowId = app.repository.saveCard(collectionId, stored, quantity, language, condition, foil)
+                app.tracker.cardSaved(stored, quantity, language, condition, foil, rowId) // al DLS Tracker, poi Cardtrader
                 app.scanSession.pendingAutoSave = null
                 app.scanSession.manualTaken.noteSaved(card)
                 app.scanSession.noteSaved(

@@ -21,6 +21,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "publish_stcat"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import gallery_metadata  # noqa: E402
 from publish_stcat import index_matches_catalog  # noqa: E402
 
 import numpy as np
@@ -177,8 +179,19 @@ def load_catalog(path: Path) -> tuple[np.ndarray, list[str], int]:
     return embeddings, ids, max(width, 36)
 
 
-def save_catalog(path: Path, embeddings: np.ndarray, ids: list[str], width: int) -> None:
-    """NumPy 1.0 .npy inside the zip. The app rejects npy 2.0."""
+def save_catalog(
+    path: Path,
+    embeddings: np.ndarray,
+    ids: list[str],
+    width: int,
+    metadata: list[dict | None] | None = None,
+) -> None:
+    """NumPy 1.0 .npy inside the zip. The app rejects npy 2.0.
+
+    With metadata, one deflated entry gallery_meta.bin holds the META1 block
+    (name, set, set name, collector number, image URL per id). Apps that only
+    read embeddings and card_ids ignore it.
+    """
     needed = max(width, max((len(item) for item in ids), default=1))
     id_array = np.array(ids, dtype=f"<U{needed}")
     matrix = np.ascontiguousarray(embeddings, dtype="<f4")
@@ -190,6 +203,18 @@ def save_catalog(path: Path, embeddings: np.ndarray, ids: list[str], width: int)
     with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_STORED) as archive:
         archive.writestr("embeddings.npy", emb_buf.getvalue())
         archive.writestr("card_ids.npy", id_buf.getvalue())
+        if metadata is not None:
+            if len(metadata) != len(ids):
+                raise SystemExit("metadata e id hanno lunghezze diverse")
+            # One packed META1 block (the same format appended to a .stcat),
+            # deflated. Unicode arrays padded every string to the longest one
+            # and made the download grow from 77 MB to 216 MB.
+            archive.writestr(
+                gallery_metadata.NPZ_META_ENTRY,
+                gallery_metadata.encode_block(metadata, len(ids)),
+                compress_type=zipfile.ZIP_DEFLATED,
+                compresslevel=9,
+            )
 
 
 def sha256_file(path: Path) -> str:
@@ -571,6 +596,11 @@ def main(argv: list[str] | None = None) -> int:
         help="Ricostruisce e valida anche se nessun set rilasciato è cambiato",
     )
     parser.add_argument("--index-url", default=INDEX_URL)
+    parser.add_argument(
+        "--with-metadata",
+        action="store_true",
+        help="Aggiunge gli array di metadati all'npz (spento fino alla release dell'app; vedi tools/gallery_metadata.py)",
+    )
     args = parser.parse_args(argv)
 
     session = requests.Session()
@@ -621,12 +651,37 @@ def main(argv: list[str] | None = None) -> int:
     old_embeddings, old_ids, width = load_catalog(catalog_path)
     known = set(old_ids)
     log(f"Catalogo locale {len(old_ids)} carte")
+    want_metadata = gallery_metadata.metadata_enabled(args.with_metadata)
+    meta_by_id: dict[str, dict] = {}
     if set_code:
         source = search_set(session, set_code, pace)
         log(f"Scryfall set:{set_code} {len(source)} carte inglesi paper")
     else:
         bulk_path = args.cache / "scryfall-default-cards.json"
         source = iter_bulk(session, pace, bulk_path)
+    if want_metadata:
+        # Old rows need their card data too. With --set the search covers one set,
+        # so read the bulk for the rest.
+        if set_code:
+            for card in source:
+                row = gallery_metadata.mtg_row(card) if isinstance(card, dict) else None
+                if row:
+                    meta_by_id[str(card.get("id") or "")] = row
+            bulk_path = args.cache / "scryfall-default-cards.json"
+            for card in iter_bulk(session, pace, bulk_path):
+                if isinstance(card, dict) and card.get("id") and str(card["id"]) not in meta_by_id:
+                    row = gallery_metadata.mtg_row(card)
+                    if row:
+                        meta_by_id[str(card["id"])] = row
+        else:
+            collected = []
+            for card in source:
+                collected.append(card)
+                if isinstance(card, dict) and card.get("id"):
+                    row = gallery_metadata.mtg_row(card)
+                    if row:
+                        meta_by_id[str(card["id"])] = row
+            source = collected
     allowed = {set_code} if set_code else released_codes
     new_cards, drop_ids, present_codes, released_counts, known_counts = partition_catalog_cards(
         source, known, allowed,
@@ -725,7 +780,12 @@ def main(argv: list[str] | None = None) -> int:
     out_dir = args.out_dir
     out_dir.mkdir(parents=True, exist_ok=True)
     npz_path = out_dir / filename
-    save_catalog(npz_path, embeddings, ids, width)
+    metadata = None
+    if want_metadata:
+        metadata = [meta_by_id.get(card_id) for card_id in ids]
+        missing_meta = sum(1 for row in metadata if row is None)
+        log(f"Metadati attivi: {len(metadata) - missing_meta}/{len(metadata)} carte con nome")
+    save_catalog(npz_path, embeddings, ids, width, metadata)
     try:
         validate_saved_catalog(npz_path, len(old_ids))
     except SystemExit:
