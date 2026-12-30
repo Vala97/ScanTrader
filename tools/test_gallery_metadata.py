@@ -115,7 +115,7 @@ class MtgNpzTests(unittest.TestCase):
             with zipfile.ZipFile(path) as z:
                 self.assertEqual(["embeddings.npy", "card_ids.npy"], z.namelist())
 
-    def test_with_metadata_adds_arrays_old_loader_ignores(self):
+    def test_with_metadata_adds_compact_block_old_loader_ignores(self):
         rows = [gallery_metadata.mtg_row({
             "id": "0000419b-0bba-4488-8f7a-6194544ce91e",
             "name": "Lightning Bolt",
@@ -130,14 +130,35 @@ class MtgNpzTests(unittest.TestCase):
             embeddings, ids, _ = mtg.load_catalog(path)
             self.assertEqual(["a", "b"], ids)
             self.assertEqual((2, 128), embeddings.shape)
-            with np.load(path) as data:
-                self.assertEqual("Lightning Bolt", str(data["meta_names"][0]))
-                self.assertEqual("lea", str(data["meta_sets"][0]))
-                self.assertEqual("Limited Edition Alpha", str(data["meta_set_names"][0]))
-                self.assertEqual("161", str(data["meta_numbers"][0]))
-                self.assertEqual("", str(data["meta_names"][1]))
-                with zipfile.ZipFile(path) as z:
-                    self.assertTrue(z.read("meta_names.npy").startswith(b"\x93NUMPY\x01\x00"))
+            with zipfile.ZipFile(path) as z:
+                self.assertEqual(["embeddings.npy", "card_ids.npy", "gallery_meta.bin"], z.namelist())
+                info = z.getinfo("gallery_meta.bin")
+                self.assertEqual(zipfile.ZIP_DEFLATED, info.compress_type)
+                block = z.read("gallery_meta.bin")
+            decoded = gallery_metadata.decode_block(block, 2)
+            self.assertEqual("Lightning Bolt", decoded[0]["name"])
+            self.assertEqual("lea", decoded[0]["set"])
+            self.assertEqual("Limited Edition Alpha", decoded[0]["set_name"])
+            self.assertEqual("161", decoded[0]["number"])
+            self.assertEqual("https://cards.scryfall.io/normal/front/0/0/x.jpg", decoded[0]["image"])
+            self.assertIsNone(decoded[1])
+
+    def test_compact_block_does_not_pad_to_the_longest_string(self):
+        long_url = "https://cards.scryfall.io/normal/front/" + "x" * 400 + ".jpg"
+        rows = [{"name": "A", "set": "s", "set_name": "S", "number": "1", "image": long_url}]
+        rows += [{"name": "B", "set": "s", "set_name": "S", "number": str(i), "image": "https://i/x.jpg"} for i in range(200)]
+        ids = [f"id-{i}" for i in range(len(rows))]
+        with tempfile.TemporaryDirectory() as d:
+            plain = Path(d) / "plain.npz"
+            meta = Path(d) / "meta.npz"
+            mtg.save_catalog(plain, np.eye(len(ids), 128, dtype=np.float32), ids, 36)
+            mtg.save_catalog(meta, np.eye(len(ids), 128, dtype=np.float32), ids, 36, rows)
+            # Padded UTF-32 arrays would cost at least 200 * len(long_url) * 4 bytes for images alone.
+            self.assertLess(meta.stat().st_size - plain.stat().st_size, 200 * len(long_url))
+            with zipfile.ZipFile(meta) as z:
+                decoded = gallery_metadata.decode_block(z.read("gallery_meta.bin"), len(ids))
+            self.assertEqual(long_url, decoded[0]["image"])
+            self.assertEqual([r["number"] for r in rows], [r["number"] for r in decoded])
 
     def test_double_faced_image_fallback(self):
         row = gallery_metadata.mtg_row({

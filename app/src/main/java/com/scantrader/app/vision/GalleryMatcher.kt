@@ -27,6 +27,8 @@ class GalleryMatcher(
     private val tcgdex: TcgdexApi,
     private val hydrateTimeoutMs: Long = AutoAnalysis.GALLERY_HYDRATE_TIMEOUT_MS,
 ) {
+    private val detailsCache = java.util.concurrent.ConcurrentHashMap<String, IdentifiedCard>()
+
     suspend fun matchMtg(
         cardCrop: Bitmap,
         parsed: ParsedCardText,
@@ -290,6 +292,107 @@ class GalleryMatcher(
         )
     }
 
+    /**
+     * True when [card] can still gain data from the network that the catalog
+     * metadata does not carry: the Pokémon Cardmarket price, or the Magic
+     * finish/variant (plus tcgplayer id, release date, and Scryfall prices).
+     */
+    fun needsDetails(card: IdentifiedCard): Boolean = when (card.game) {
+        Game.POKEMON -> card.priceEur.isNullOrBlank() && !card.tcgdexId.isNullOrBlank()
+        Game.MTG -> (card.finish.isNullOrBlank() || card.tcgplayerId.isNullOrBlank() || card.releasedAt.isNullOrBlank()) &&
+            !card.scryfallId.isNullOrBlank()
+        else -> false
+    }
+
+    /**
+     * Network details already fetched for a card, or null. Never touches the network.
+     * Used when saving, so a save does not wait for the network.
+     */
+    fun cachedDetails(card: IdentifiedCard): IdentifiedCard? {
+        val key = detailsKey(card) ?: return null
+        return detailsCache[key]?.let { mergeDetails(card, it) }
+    }
+
+    /**
+     * Fetches the details missing from a card built from catalog metadata.
+     * Called after the card is shown, never on the recognition path.
+     * Offline, slow, or failed lookups return [card] unchanged. A result is kept
+     * so the same card is not asked again and a later save can use it.
+     */
+    suspend fun enrichDetails(card: IdentifiedCard, timeoutMs: Long = DETAILS_TIMEOUT_MS): IdentifiedCard {
+        cachedDetails(card)?.let { return it }
+        if (!needsDetails(card)) return card
+        val key = detailsKey(card) ?: return card
+        val fetched = withTimeoutOrNull(timeoutMs) {
+            withContext(Dispatchers.IO) {
+                when (card.game) {
+                    Game.POKEMON -> pokemonDetails(card)
+                    Game.MTG -> mtgDetails(card)
+                    else -> null
+                }
+            }
+        } ?: return card
+        detailsCache[key] = fetched
+        return mergeDetails(card, fetched)
+    }
+
+    private fun detailsKey(card: IdentifiedCard): String? = when (card.game) {
+        Game.POKEMON -> card.tcgdexId?.takeIf { it.isNotBlank() }?.let { "p:$it" }
+        Game.MTG -> card.scryfallId?.takeIf { it.isNotBlank() }?.let { "m:$it" }
+        else -> null
+    }
+
+    private suspend fun pokemonDetails(card: IdentifiedCard): IdentifiedCard? {
+        val id = card.tcgdexId ?: return null
+        val remote = runCatching { tcgdex.card("en", id) }
+            .onFailure {
+                if (it is CancellationException) throw it
+                com.scantrader.app.scan.ScanDebug.w("gallery details: tcgdex $id failed", it)
+            }
+            .getOrNull() ?: return null
+        val price = formatEur(remote.pricing?.cardmarket?.avg ?: remote.pricing?.cardmarket?.trend) ?: return null
+        return card.copy(priceEur = price, priceCurrency = "EUR", priceSource = "Cardmarket")
+    }
+
+    private suspend fun mtgDetails(card: IdentifiedCard): IdentifiedCard? {
+        val id = card.scryfallId ?: return null
+        val remote = runCatching { scryfall.cardById(id) }
+            .onFailure {
+                if (it is CancellationException) throw it
+                com.scantrader.app.scan.ScanDebug.w("gallery details: scryfall $id failed", it)
+            }
+            .getOrNull() ?: return null
+        val full = remote.toIdentified(visualScore = 0f, ocrScore = 0f)
+        return card.copy(
+            finish = full.finish,
+            tcgplayerId = full.tcgplayerId,
+            releasedAt = full.releasedAt,
+            priceEur = full.priceEur,
+            priceEurFoil = full.priceEurFoil,
+            priceUsd = full.priceUsd,
+            priceUsdFoil = full.priceUsdFoil,
+            priceCurrency = full.priceCurrency,
+            priceSource = full.priceSource,
+        )
+    }
+
+    /** Fills only fields [card] does not have. Name, printed title, ids, and scores stay. */
+    private fun mergeDetails(card: IdentifiedCard, details: IdentifiedCard): IdentifiedCard {
+        val takePrice = card.priceEur.isNullOrBlank() && card.priceEurFoil.isNullOrBlank() &&
+            !details.priceEur.isNullOrBlank()
+        return card.copy(
+            finish = card.finish?.takeIf { it.isNotBlank() } ?: details.finish,
+            tcgplayerId = card.tcgplayerId?.takeIf { it.isNotBlank() } ?: details.tcgplayerId,
+            releasedAt = card.releasedAt?.takeIf { it.isNotBlank() } ?: details.releasedAt,
+            priceEur = if (takePrice) details.priceEur else card.priceEur,
+            priceEurFoil = if (takePrice) details.priceEurFoil ?: card.priceEurFoil else card.priceEurFoil,
+            priceUsd = if (takePrice) details.priceUsd ?: card.priceUsd else card.priceUsd,
+            priceUsdFoil = if (takePrice) details.priceUsdFoil ?: card.priceUsdFoil else card.priceUsdFoil,
+            priceCurrency = if (takePrice) details.priceCurrency ?: card.priceCurrency else card.priceCurrency,
+            priceSource = if (takePrice) details.priceSource ?: card.priceSource else card.priceSource,
+        )
+    }
+
     private suspend fun hydrateMtg(
         id: String,
         score: Float,
@@ -467,6 +570,9 @@ class GalleryMatcher(
 
         /** Budget for the optional printed-title lookup when the card comes from catalog metadata. */
         const val LOCALIZED_TITLE_TIMEOUT_MS = 1_200L
+
+        /** Budget for fetching price/variant after a metadata card is shown. */
+        const val DETAILS_TIMEOUT_MS = 8_000L
     }
 }
 

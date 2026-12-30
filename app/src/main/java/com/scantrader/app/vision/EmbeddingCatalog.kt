@@ -184,8 +184,34 @@ class EmbeddingCatalog private constructor(
             }
         }
 
-        /** Missing, partial, or mismatched metadata arrays leave the gallery without metadata. */
+        /** Deflated META1 block inside a Magic npz, same bytes as the .stcat tail. */
+        internal const val NPZ_META_BLOCK_ENTRY = "gallery_meta.bin"
+
+        /** Missing, partial, or mismatched metadata leaves the gallery without metadata. */
         private fun readNpzMetadata(zip: ZipFile, count: Int): GalleryMetadata? = try {
+            val block = zip.getEntry(NPZ_META_BLOCK_ENTRY)
+            if (block != null) {
+                readNpzMetadataBlock(zip, block, count)
+            } else {
+                readNpzMetadataArrays(zip, count)
+            }
+        } catch (t: Throwable) {
+            if (t is OutOfMemoryError) throw t
+            null
+        }
+
+        private fun readNpzMetadataBlock(zip: ZipFile, entry: java.util.zip.ZipEntry, count: Int): GalleryMetadata? {
+            val data = zip.getInputStream(entry).use { it.readBytes() }
+            if (data.size < GalleryMetadata.MARKER.size + 4) return null
+            if (!GalleryMetadata.MARKER.indices.all { data[it] == GalleryMetadata.MARKER[it] }) return null
+            val blockCount = java.nio.ByteBuffer.wrap(data, GalleryMetadata.MARKER.size, 4)
+                .order(java.nio.ByteOrder.BIG_ENDIAN).int
+            if (blockCount != count) return null
+            return GalleryMetadata.decode(data.copyOfRange(GalleryMetadata.MARKER.size + 4, data.size), count)
+        }
+
+        /** Five unicode arrays written by the first, unreleased metadata build. */
+        private fun readNpzMetadataArrays(zip: ZipFile, count: Int): GalleryMetadata? = try {
             val entries = NPZ_META_ENTRIES.map { zip.getEntry(it) }
             if (entries.any { it == null }) {
                 null

@@ -222,6 +222,85 @@ class GalleryMetadataCatalogTest {
         assertEquals(loaded.metadataFor("id-1"), EmbeddingCatalog.load(converted).metadataFor("id-1"))
     }
 
+    private fun compactNpz(ids: List<String>, block: ByteArray, deflated: Boolean = true): File {
+        val file = temp(".npz")
+        ZipOutputStream(file.outputStream()).use { zip ->
+            zip.putNextEntry(ZipEntry("embeddings.npy"))
+            zip.write(npyFloats(ids.size))
+            zip.closeEntry()
+            zip.putNextEntry(ZipEntry("card_ids.npy"))
+            zip.write(npyUnicode(ids))
+            zip.closeEntry()
+            val entry = ZipEntry(EmbeddingCatalog.NPZ_META_BLOCK_ENTRY)
+            if (!deflated) {
+                val crc = java.util.zip.CRC32().apply { update(block) }
+                entry.method = ZipEntry.STORED
+                entry.size = block.size.toLong()
+                entry.compressedSize = block.size.toLong()
+                entry.crc = crc.value
+            }
+            zip.putNextEntry(entry)
+            zip.write(block)
+            zip.closeEntry()
+        }
+        return file
+    }
+
+    private fun metaBlock(rows: List<CardMeta?>): ByteArray {
+        val out = ByteArrayOutputStream()
+        out.write("META1".toByteArray(Charsets.US_ASCII))
+        DataOutputStream(out).use { d ->
+            d.writeInt(rows.size)
+            for (row in rows) {
+                if (row == null) {
+                    d.writeByte(0)
+                    continue
+                }
+                d.writeByte(1)
+                for (field in listOf(row.name, row.setCode, row.setName, row.collectorNumber, row.imageUrl)) {
+                    val b = field.toByteArray(Charsets.UTF_8)
+                    d.writeShort(b.size)
+                    d.write(b)
+                }
+            }
+        }
+        return out.toByteArray()
+    }
+
+    @Test
+    fun npzWithDeflatedCompactMetadataRoundTripsThroughConversion() {
+        val ids = listOf("id-1", "id-2", "id-3")
+        val rows = listOf(
+            CardMeta("Lightning Bolt", "lea", "Limited Edition Alpha", "161", "https://img/1.jpg"),
+            null,
+            CardMeta("Fulmine è", "4ed", "Quarta Edizione", "162★", "https://img/3.jpg"),
+        )
+        for (deflated in listOf(true, false)) {
+            val loaded = EmbeddingCatalog.fromNpz(compactNpz(ids, metaBlock(rows), deflated))
+            assertEquals(rows[0], loaded.metadataFor("id-1"))
+            assertNull(loaded.metadataFor("id-2"))
+            assertEquals(rows[2], loaded.metadataFor("id-3"))
+            val converted = temp(".stcat")
+            loaded.save(converted)
+            val reloaded = EmbeddingCatalog.load(converted)
+            assertEquals(rows[0], reloaded.metadataFor("id-1"))
+            assertNull(reloaded.metadataFor("id-2"))
+            assertEquals(rows[2], reloaded.metadataFor("id-3"))
+        }
+    }
+
+    @Test
+    fun npzWithDamagedCompactMetadataLoadsWithoutMetadata() {
+        val ids = listOf("id-1", "id-2")
+        val block = metaBlock(listOf(meta("1"), meta("2")))
+        val truncated = EmbeddingCatalog.fromNpz(compactNpz(ids, block.copyOf(block.size - 3)))
+        assertEquals(2, truncated.size)
+        assertFalse(truncated.hasMetadata)
+        val wrongCount = EmbeddingCatalog.fromNpz(compactNpz(ids, metaBlock(listOf(meta("1")))))
+        assertEquals(2, wrongCount.size)
+        assertFalse(wrongCount.hasMetadata)
+    }
+
     @Test
     fun npzWithPartialMetadataArraysIgnoresThem() {
         val columns = mapOf("meta_names" to listOf("A", "B"))

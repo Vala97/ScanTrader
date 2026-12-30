@@ -267,7 +267,10 @@ fun ConfirmScreen(
             priced.priceEurFoil != card.priceEurFoil ||
             priced.priceUsd != card.priceUsd ||
             priced.priceSource != card.priceSource ||
-            priced.priceCurrency != card.priceCurrency
+            priced.priceCurrency != card.priceCurrency ||
+            priced.finish != card.finish ||
+            priced.tcgplayerId != card.tcgplayerId ||
+            priced.releasedAt != card.releasedAt
         if (changed) selected = priced
     }
     val lockedNow = viewModel.autoMatchCardKey

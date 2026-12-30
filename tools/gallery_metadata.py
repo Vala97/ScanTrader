@@ -8,8 +8,9 @@ The .stcat stays version 1. Metadata is appended after the ids:
       if 1: name, set, set name, collector number, image URL,
       each as uint16 big-endian UTF-8 length + bytes.
 
-A Magic .npz instead gets five extra unicode arrays:
-meta_names, meta_sets, meta_set_names, meta_numbers, meta_images.
+A Magic .npz instead gets one extra deflated entry, gallery_meta.bin,
+holding the same META1 block. (An earlier unreleased build wrote five
+unicode arrays meta_*; the app still reads those.)
 
 Writing metadata is OFF by default (WRITE_GALLERY_METADATA = False), so the
 daily catalog workflows keep publishing the current format until the flag is
@@ -28,6 +29,7 @@ WRITE_GALLERY_METADATA = False
 MARKER = b"META1"
 FIELDS = ("name", "set", "set_name", "number", "image")
 NPZ_ARRAYS = ("meta_names", "meta_sets", "meta_set_names", "meta_numbers", "meta_images")
+NPZ_META_ENTRY = "gallery_meta.bin"
 
 
 def metadata_enabled(cli_flag: bool = False) -> bool:

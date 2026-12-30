@@ -188,9 +188,9 @@ def save_catalog(
 ) -> None:
     """NumPy 1.0 .npy inside the zip. The app rejects npy 2.0.
 
-    With metadata, five unicode arrays are added (meta_names, meta_sets,
-    meta_set_names, meta_numbers, meta_images). Apps that only read
-    embeddings and card_ids ignore them.
+    With metadata, one deflated entry gallery_meta.bin holds the META1 block
+    (name, set, set name, collector number, image URL per id). Apps that only
+    read embeddings and card_ids ignore it.
     """
     needed = max(width, max((len(item) for item in ids), default=1))
     id_array = np.array(ids, dtype=f"<U{needed}")
@@ -206,16 +206,15 @@ def save_catalog(
         if metadata is not None:
             if len(metadata) != len(ids):
                 raise SystemExit("metadata e id hanno lunghezze diverse")
-            for array_name, field in zip(gallery_metadata.NPZ_ARRAYS, gallery_metadata.FIELDS):
-                values = [str((row or {}).get(field) or "") for row in metadata]
-                longest = max((len(v) for v in values), default=1)
-                buf = io.BytesIO()
-                np.lib.format.write_array(
-                    buf,
-                    np.array(values, dtype=f"<U{max(longest, 1)}"),
-                    version=(1, 0),
-                )
-                archive.writestr(f"{array_name}.npy", buf.getvalue())
+            # One packed META1 block (the same format appended to a .stcat),
+            # deflated. Unicode arrays padded every string to the longest one
+            # and made the download grow from 77 MB to 216 MB.
+            archive.writestr(
+                gallery_metadata.NPZ_META_ENTRY,
+                gallery_metadata.encode_block(metadata, len(ids)),
+                compress_type=zipfile.ZIP_DEFLATED,
+                compresslevel=9,
+            )
 
 
 def sha256_file(path: Path) -> str:
